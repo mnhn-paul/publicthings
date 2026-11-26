@@ -44,7 +44,7 @@
       { path: 'goobi/digiento-viewer.html', label: 'Specimen browser', desc: 'Browse boxes and specimens from face.mnhn.gov.lu.' }
     ]},
     { folder: 'geoportail', tools: [
-      { path: 'geoportail/search-map.html', label: 'Search map', desc: 'Geoportail full-text search: the top 10 proposals are listed and all plotted on the geoportail basemap — hover a result to highlight its marker.' }
+      { path: 'geoportail/luxgeorefer.html', label: 'LuxGeoRefer', desc: 'LuxGeoRefer: geoportail full-text place search plotted on the basemap — results are listed and all drawn at once, with coordinates in WGS84, Gauss-Lux (full numbers) or Web Mercator.' }
     ]}
   ];
   var PAGES = [{ path: 'index.html', label: 'Overview', desc: 'Tools and pages published in this repository via GitHub Pages.' }]
@@ -59,7 +59,7 @@
     'goobi/cungs-goobi-mets-viewer.html': ['main>header.hdr'],
     'goobi/cungs-goobi-image-viewer.html': ['main>header.hdr'],
     'goobi/digiento-viewer.html': ['body>header h1'],
-    'geoportail/search-map.html': ['main>header.hdr']
+    'geoportail/luxgeorefer.html': ['main>header.hdr']
   };
 
   var CARET = '<svg class="pt-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';

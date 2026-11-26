@@ -3,12 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Full-text place search on the Luxembourg geoportail API: results are listed and all plotted at once on the geoportail basemap — filter by type, load more or all, hover to highlight, click to zoom and copy the WGS84 coordinates, save locations for the session and download them as CSV; right-click the map to copy, save or circle any point.">
-<title>Geoportail search map</title>
+<meta name="description" content="LuxGeoRefer — full-text place search on the Luxembourg geoportail API: results are listed and all plotted at once on the geoportail basemap — filter by type, load more or all, hover to highlight, click to zoom and copy its coordinates in the selected reference system (WGS84, Gauss-Lux as full numbers in metres, or Web Mercator), save locations for the session and download them as CSV; right-click the map to copy, save or circle any point.">
+<title>LuxGeoRefer</title>
 <link rel="stylesheet" href="../assets/theme.css">
 <link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
 <script src="../assets/nav.js"></script>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ol@9.2.4/ol.css">
+<script src="https://cdn.jsdelivr.net/npm/proj4@2.11.0/dist/proj4.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/ol@9.2.4/dist/ol.js"></script>
 <style>
 html,body{height:100%}
@@ -24,6 +25,7 @@ main{flex:1;min-height:0;display:flex;flex-direction:column}
 #q{width:100%;padding:9px 12px;border:1px solid var(--bd);border-radius:var(--radius-sm);background:var(--bg);color:var(--fg);font:inherit}
 #q:focus{outline:none;border-color:var(--ac);box-shadow:var(--ring)}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px;color:var(--mut)}
+#crsSel{max-width:230px;font-size:12.5px}
 button{padding:8px 16px;border:1px solid transparent;border-radius:var(--radius-sm);background:var(--ac);color:var(--on-ac);font:inherit;font-weight:600;cursor:pointer}
 button:hover{background:var(--ac-h)}
 select{padding:7px 9px;border:1px solid var(--bd);border-radius:var(--radius-sm);background:var(--bg);color:var(--fg);font:inherit}
@@ -82,8 +84,8 @@ button.sm:hover{background:var(--ac2)}
 <main>
   <header class="hdr">
     <div>
-      <h1>Geoportail search map</h1>
-      <p class="sub">Type a place name (e.g. &ldquo;Wangen&rdquo;): the geoportail full-text search returns its best proposals as a list, and every one of them is plotted on the geoportail basemap at once. Tick the type filters to hide kinds of results, use &ldquo;Load more&rdquo;/&ldquo;Load all&rdquo; for additional hits, hover a list entry to highlight its marker, and click one to zoom to it and copy its WGS84 coordinates. Right-click anywhere on the map to copy that point&rsquo;s coordinates or to draw an accuracy circle (the radius snaps to round values like 10/25/50/100/250/500 m and is added to the copied values). Save locations (results or right-clicked points) for this session and download them as CSV.</p>
+      <h1>LuxGeoRefer</h1>
+      <p class="sub">Type a place name (e.g. &ldquo;Wangen&rdquo;): the geoportail full-text search returns its best proposals as a list, and every one of them is plotted on the geoportail basemap at once. Tick the type filters to hide kinds of results, use &ldquo;Load more&rdquo;/&ldquo;Load all&rdquo; for additional hits, hover a list entry to highlight its marker, and click one to zoom to it and copy its coordinates. Use the reference-system selector to copy WGS84, Gauss-Lux (EPSG:2169, shown as full numbers in metres &mdash; no decimal points) or Web Mercator (EPSG:3857) values &mdash; the result list, the selection bar, the right-click menu and the CSV export all follow the selected system. Right-click anywhere on the map to copy that point&rsquo;s coordinates or to draw an accuracy circle (the radius snaps to round values like 10/25/50/100/250/500 m and is added to the copied values). Save locations (results or right-clicked points) for this session and download them as CSV.</p>
     </div>
   </header>
   <div id="app">
@@ -92,6 +94,8 @@ button.sm:hover{background:var(--ac2)}
         <form id="f"><input id="q" type="search" placeholder='Search a place, e.g. "Wangen"&hellip;' autocomplete="off" aria-label="Place search"></form>
         <div class="row">
           <button type="submit" form="f">Search</button>
+          <label for="crsSel">Reference system</label>
+          <select id="crsSel" aria-label="Reference system used for coordinates"></select>
         </div>
       </div>
       <div id="status">Type at least 2 characters.</div>
@@ -167,7 +171,9 @@ var dlBtn = document.getElementById('dlBtn');
 var clearSavedBtn = document.getElementById('clearSavedBtn');
 var saveSelBtn = document.getElementById('saveSelBtn');
 var savePtBtn = document.getElementById('savePtBtn');
+var crsSel = document.getElementById('crsSel');
 var limitTarget = PAGE;  /* limit used by the last fetch */
+var lastFeats = null;    /* raw GeoJSON features of the last fetch (for CRS re-render) */
 var fetchedCount = 0;    /* features returned by the last fetch */
 var currentQuery = '';
 var mayHaveMore = false;
@@ -181,7 +187,7 @@ var committed = null;   /* {origin, ll, radius} of the kept circle */
 var ctxCoord = null;    /* EPSG:3857 coordinate of the last right-click */
 var ctxLl = null;       /* lon/lat of the last right-click */
 var activeLl = null;    /* lon/lat currently shown in the selection bar */
-var SAVED_KEY = 'publicthings.geoportail.saved.v1';
+var SAVED_KEY = 'publicthings.luxgeorefer.saved.v1';
 var saved = [];         /* [{name, ll:[lon,lat], layerName, radius}] — session only */
 
 /* the radius that applies to a given point: only the committed circle's own
@@ -193,6 +199,61 @@ function radiusFor(ll){
 var esc = function(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, function(c){
   return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];
 }); };
+
+/* ----- reference systems (CRS) for displaying / copying / exporting -----
+   Everything is stored internally as WGS84 [lon, lat]; the active CRS only
+   changes how coordinates are rendered, copied and written to CSV. EPSG:2169
+   (Gauss-Lux / LUREF Luxembourg TM) needs proj4 — if the CDN is unreachable
+   the option is simply not offered.
+   dec / csvDec = decimals used when rendering/copying and when writing the
+   CSV. Gauss-Lux is in metres and always shows full numbers (no decimals). */
+var CRS_DEFS = [
+  {code: 'EPSG:4326', label: 'WGS84 (EPSG:4326)',        geographic: true,  axes: ['lon', 'lat'], csv: ['latitude', 'longitude'], dec: 5, csvDec: 6},
+  {code: 'EPSG:2169', label: 'Gauss-Lux (EPSG:2169)',    geographic: false, axes: ['E', 'N'],     csv: ['easting', 'northing'],    dec: 0, csvDec: 0,
+   proj4: '+proj=tmerc +lat_0=49.8333333333333 +lon_0=6.16666666666667 +k=1 +x_0=80000 +y_0=100000 +ellps=intl +towgs84=-265.8867,76.9851,20.2667,0.33746,3.09264,-2.53861,0.4598 +units=m +no_defs'},
+  {code: 'EPSG:3857', label: 'Web Mercator (EPSG:3857)', geographic: false, axes: ['X', 'Y'],     csv: ['x', 'y'],                dec: 2, csvDec: 3}
+];
+var activeCrs = 'EPSG:4326';
+function crsDef(code){
+  for(var i = 0; i < CRS_DEFS.length; i++) if(CRS_DEFS[i].code === code) return CRS_DEFS[i];
+  return CRS_DEFS[0];
+}
+function crsAvailable(d){ return !d.proj4 || !!(window.proj4 && ol.proj.get(d.code)); }
+if(window.proj4){
+  CRS_DEFS.forEach(function(d){ if(d.proj4) proj4.defs(d.code, d.proj4); });
+  ol.proj.proj4.register(proj4);
+}
+CRS_DEFS.forEach(function(d){
+  if(!crsAvailable(d)) return;
+  var opt = document.createElement('option');
+  opt.value = d.code;
+  opt.textContent = d.label;
+  crsSel.appendChild(opt);
+});
+crsSel.value = activeCrs;
+/* convert a WGS84 [lon, lat] pair into the active CRS ([lon, lat] or [x, y]) */
+function toCrs(ll){
+  if(activeCrs === 'EPSG:4326') return [ll[0], ll[1]];
+  return ol.proj.transform([ll[0], ll[1]], 'EPSG:4326', activeCrs);
+}
+/* switch the reference system used everywhere, re-rendering list, selection
+   bar, context menu and saved list from the cached WGS84 data (no re-fetch) */
+function setCrs(code){
+  var cd = crsDef(code);
+  if(!crsAvailable(cd) || code === activeCrs){ crsSel.value = activeCrs; return; }
+  activeCrs = code;
+  crsSel.value = code;
+  if(lastFeats && currentQuery){
+    var si = selIdx;
+    render(lastFeats, currentQuery, false);
+    if(si >= 0 && items[si]) showSel(si);
+  }
+  if(activeLl) updateFmtOptions(activeLl);
+  renderSaved();
+  if(!ctxMenu.hidden && ctxLl) openCtx(map.getPixelFromCoordinate(ol.proj.fromLonLat(ctxLl)), ctxLl);
+  setStatus('Reference system: ' + cd.label + ' — list, copies and CSV now use ' + code + '.');
+}
+crsSel.addEventListener('change', function(){ setCrs(crsSel.value); });
 
 /* geoportail WMTS (KVP GetTile). Both tile matrix sets are the standard
    WebMercatorQuad grid (origin -20037508.34, 256 px tiles, halving scales) —
@@ -369,22 +430,46 @@ function select(i){
   showSel(i);
 }
 
-/* WGS84 coordinate copy formats for a [lon, lat] pair. When a radius r (meters)
-   is set, it is appended as an extra element (3rd tab column for Excel):
-   deg:   "49.88103° N, 5.94500° E, r=500 m"
-   plain: "49.88103N, 5.94500E, r=500 m"
-   tab:   "49.88103\t5.94500\t500"  (lat <TAB> lon <TAB> radius m) */
+/* Coordinate copy formats for a WGS84 [lon, lat] pair, rendered in the active
+   reference system with that CRS's own number of decimals (cd.dec — Gauss-Lux
+   uses full numbers). When a radius r (meters) is set, it is appended as an
+   extra element (3rd tab column for Excel).
+   geographic CRS (WGS84, dec 5), lat = c[1], lon = c[0]:
+     deg:   "49.88103° N, 5.94500° E, r=500 m"
+     plain: "49.88103N, 5.94500E, r=500 m"
+     tab:   "49.88103\t5.94500\t500"  (lat <TAB> lon <TAB> radius m)
+   projected CRS, x = c[0], y = c[1], axes = E/N or X/Y:
+     Gauss-Lux (dec 0):    deg:   "E 77283, N 75314, r=500 m"
+                           plain: "77283E, 75314N, r=500 m"
+                           tab:   "77283\t75314\t500"  (x <TAB> y <TAB> radius m)
+     Web Mercator (dec 2): deg:   "X 684123.45, Y 6580123.67, r=500 m" */
 function fmtCoord(ll, fmt, r){
-  var lat = ll[1], lon = ll[0];
-  var ns = lat >= 0 ? 'N' : 'S', ew = lon >= 0 ? 'E' : 'W';
+  var c = toCrs(ll);
+  var cd = crsDef(activeCrs);
+  var d = cd.dec;
   var core;
-  if(fmt === 'plain') core = Math.abs(lat).toFixed(5) + ns + ', ' + Math.abs(lon).toFixed(5) + ew;
-  else if(fmt === 'tab') core = lat.toFixed(5) + '\t' + lon.toFixed(5);
-  else core = Math.abs(lat).toFixed(5) + '° ' + ns + ', ' + Math.abs(lon).toFixed(5) + '° ' + ew;
+  if(cd.geographic){
+    var lat = c[1], lon = c[0];
+    var ns = lat >= 0 ? 'N' : 'S', ew = lon >= 0 ? 'E' : 'W';
+    if(fmt === 'plain') core = Math.abs(lat).toFixed(d) + ns + ', ' + Math.abs(lon).toFixed(d) + ew;
+    else if(fmt === 'tab') core = lat.toFixed(d) + '\t' + lon.toFixed(d);
+    else core = Math.abs(lat).toFixed(d) + '° ' + ns + ', ' + Math.abs(lon).toFixed(d) + '° ' + ew;
+  } else {
+    var x = c[0], y = c[1], ax = cd.axes;
+    if(fmt === 'tab') core = x.toFixed(d) + '\t' + y.toFixed(d);
+    else if(fmt === 'plain') core = x.toFixed(d) + ax[0] + ', ' + y.toFixed(d) + ax[1];
+    else core = ax[0] + ' ' + x.toFixed(d) + ', ' + ax[1] + ' ' + y.toFixed(d);
+  }
   if(r != null && r > 0){
     return fmt === 'tab' ? core + '\t' + r : core + ', r=' + r + ' m';
   }
   return core;
+}
+/* short coordinate text for list rows, in the active CRS */
+function coordText(ll){
+  var c = toCrs(ll);
+  var d = crsDef(activeCrs).dec;
+  return c[0].toFixed(d) + ', ' + c[1].toFixed(d);
 }
 function fmtRadius(r){ return r >= 1000 ? (r / 1000) + ' km' : r + ' m'; }
 
@@ -404,7 +489,7 @@ function showSel(i){
   selIdx = i;
   activeLl = it.ll;
   selTxt.innerHTML = '<b>' + esc(it.label) + '</b>' +
-    '<span class="coords">' + fmtCoord(it.ll, 'deg', radiusFor(it.ll)) + ' (WGS84)' +
+    '<span class="coords">' + fmtCoord(it.ll, 'deg', radiusFor(it.ll)) + ' (' + activeCrs + ')' +
     (it.layerName ? ' · ' + esc(it.layerName) : '') + '</span>';
   updateFmtOptions(it.ll);
   selBar.hidden = false;
@@ -680,7 +765,7 @@ function render(features, query, fit){
       '<span class="lbl"><b>' + esc(label) + '</b>' +
       '<span class="meta">' +
       (layerName ? '<span class="chip">' + esc(layerName) + '</span>' : '') +
-      '<span class="coords">' + ll[0].toFixed(5) + ', ' + ll[1].toFixed(5) + '</span>' +
+      '<span class="coords">' + esc(coordText(ll)) + '</span>' +
       '</span></span>';
     li.addEventListener('mouseenter', function(){ setHl(i, true); });
     li.addEventListener('mouseleave', function(){ setHl(i, false); });
@@ -808,6 +893,7 @@ function doFetch(limit, fit){
     busy = false;
     limitTarget = limit;
     fetchedCount = feats.length;
+    lastFeats = feats;
     collectTypes(feats);
     render(feats, currentQuery, fit);
     mayHaveMore = feats.length >= limit && feats.length < MAXLIMIT;
@@ -908,7 +994,7 @@ function renderSaved(){
       '<span class="rank">' + (i + 1) + '</span>' +
       '<span class="lbl"><b>' + esc(s.name) + '</b>' +
       '<span class="meta">' +
-      '<span class="coords">' + fmtCoord(s.ll, 'deg', null) + '</span>' +
+      '<span class="coords">' + fmtCoord(s.ll, 'deg', null) + ' (' + activeCrs + ')' + '</span>' +
       (s.radius ? '<span class="chip">r=' + s.radius + ' m</span>' : '') +
       (s.layerName ? '<span class="chip">' + esc(s.layerName) + '</span>' : '') +
       '</span></span>';
@@ -946,9 +1032,17 @@ clearSavedBtn.addEventListener('click', function(){
 });
 dlBtn.addEventListener('click', function(){
   if(!saved.length){ setStatus('Nothing saved yet.', true); return; }
-  var rows = [['name', 'latitude', 'longitude', 'radius_m']];
+  /* CSV columns follow the active reference system (values converted from
+     the stored WGS84 lon/lat); the radius column stays in meters */
+  var cd = crsDef(activeCrs);
+  var geo = cd.geographic;
+  var rows = [['name', cd.csv[0], cd.csv[1], 'radius_m']];
   saved.forEach(function(s){
-    rows.push([s.name, s.ll[1].toFixed(6), s.ll[0].toFixed(6), s.radius != null ? String(s.radius) : '']);
+    var c = toCrs(s.ll);
+    rows.push([s.name,
+      (geo ? c[1] : c[0]).toFixed(cd.csvDec),
+      (geo ? c[0] : c[1]).toFixed(cd.csvDec),
+      s.radius != null ? String(s.radius) : '']);
   });
   /* BOM so Excel reads UTF-8; quote fields containing separators/quotes */
   var csv = '\uFEFF' + rows.map(function(r){
@@ -962,12 +1056,12 @@ dlBtn.addEventListener('click', function(){
   var d = new Date();
   var pad = function(n){ return ('0' + n).slice(-2); };
   a.href = URL.createObjectURL(blob);
-  a.download = 'geoportail-saved-' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) +
+  a.download = 'luxgeorefer-saved-' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) +
     '-' + pad(d.getHours()) + pad(d.getMinutes()) + '.csv';
   document.body.appendChild(a);
   a.click();
   setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 500);
-  setStatus('Downloaded ' + saved.length + ' saved location(s) as CSV.');
+  setStatus('Downloaded ' + saved.length + ' saved location(s) as CSV (' + activeCrs + ').');
 });
 
 var timer = null;
