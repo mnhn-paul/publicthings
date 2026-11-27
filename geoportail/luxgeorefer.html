@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="LuxGeoRefer — full-text place search on the Luxembourg geoportail API: results are listed and all plotted at once on the geoportail basemap — filter by type, load more or all, hover to highlight, click to zoom and copy its coordinates in the selected reference system (WGS84, Gauss-Lux as full numbers in metres, or Web Mercator), save locations for the session and download them as CSV; right-click the map to copy, save or circle any point.">
+<meta name="description" content="LuxGeoRefer — full-text place search on the Luxembourg geoportail API: results are listed and all plotted at once on the geoportail basemap — filter by type, load more or all, hover to highlight, click to zoom and copy its coordinates in the selected reference system (WGS84, Gauss-Lux as full numbers in metres, or Web Mercator), save locations for the session and download them as CSV; right-click the map to copy, save or circle any point. Paste coordinates (WGS84 lat/lon or with N/E letters, Gauss-Lux E/N in metres) to plot them on the map, and tick the Adresses overlay to show house numbers (BD-Adresses).">
 <title>LuxGeoRefer</title>
 <link rel="stylesheet" href="../assets/theme.css">
 <link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
@@ -22,8 +22,9 @@ main{flex:1;min-height:0;display:flex;flex-direction:column}
 #app{flex:1;min-height:0;display:grid;grid-template-columns:390px minmax(0,1fr)}
 #side{display:flex;flex-direction:column;min-height:0;background:var(--card);border-right:1px solid var(--bd)}
 #side .search{padding:14px 16px;border-bottom:1px solid var(--bd);display:flex;flex-direction:column;gap:9px}
-#q{width:100%;padding:9px 12px;border:1px solid var(--bd);border-radius:var(--radius-sm);background:var(--bg);color:var(--fg);font:inherit}
-#q:focus{outline:none;border-color:var(--ac);box-shadow:var(--ring)}
+#q,#cq{width:100%;padding:9px 12px;border:1px solid var(--bd);border-radius:var(--radius-sm);background:var(--bg);color:var(--fg);font:inherit}
+#q:focus,#cq:focus{outline:none;border-color:var(--ac);box-shadow:var(--ring)}
+.hint{font-size:11.5px}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px;color:var(--mut)}
 #crsSel{max-width:230px;font-size:12.5px}
 button{padding:8px 16px;border:1px solid transparent;border-radius:var(--radius-sm);background:var(--ac);color:var(--on-ac);font:inherit;font-weight:600;cursor:pointer}
@@ -71,9 +72,11 @@ button.sm:hover{background:var(--ac2)}
 #savedList li{display:flex;gap:10px;align-items:flex-start;padding:7px 8px;border:1px solid transparent;border-radius:var(--radius-sm);cursor:pointer}
 #savedList li:hover{background:var(--ac2);border-color:var(--ac)}
 #savedList .save,#results li .save{margin-left:auto;flex:none}
-/* basemap switcher, injected into the map as an ol control (top right) */
-.ol-bgctl{top:.5em;right:.5em;background:var(--card);border:1px solid var(--bd);box-shadow:var(--sh);border-radius:var(--radius-sm);padding:3px 6px}
+/* basemap switcher + overlay toggles, injected into the map as an ol control (top right) */
+.ol-bgctl{top:.5em;right:.5em;background:var(--card);border:1px solid var(--bd);box-shadow:var(--sh);border-radius:var(--radius-sm);padding:3px 6px;display:flex;flex-direction:column;gap:2px}
 .ol-bgctl select{border:0;background:transparent;color:var(--fg);font:600 12.5px var(--sans);padding:3px 4px;cursor:pointer;max-width:180px}
+.ol-ovl{display:flex;align-items:center;gap:4px;font:600 11.5px var(--sans);color:var(--fg);cursor:pointer;padding:1px 2px;white-space:nowrap}
+.ol-ovl input{accent-color:var(--ac);margin:0}
 @media (max-width:880px){
   #app{grid-template-columns:1fr;grid-template-rows:minmax(170px,42%) minmax(0,1fr)}
   #side{border-right:0;border-bottom:1px solid var(--bd)}
@@ -85,7 +88,7 @@ button.sm:hover{background:var(--ac2)}
   <header class="hdr">
     <div>
       <h1>LuxGeoRefer</h1>
-      <p class="sub">Type a place name (e.g. &ldquo;Wangen&rdquo;): the geoportail full-text search returns its best proposals as a list, and every one of them is plotted on the geoportail basemap at once. Tick the type filters to hide kinds of results, use &ldquo;Load more&rdquo;/&ldquo;Load all&rdquo; for additional hits, hover a list entry to highlight its marker, and click one to zoom to it and copy its coordinates. Use the reference-system selector to copy WGS84, Gauss-Lux (EPSG:2169, shown as full numbers in metres &mdash; no decimal points) or Web Mercator (EPSG:3857) values &mdash; the result list, the selection bar, the right-click menu and the CSV export all follow the selected system. Right-click anywhere on the map to copy that point&rsquo;s coordinates or to draw an accuracy circle (the radius snaps to round values like 10/25/50/100/250/500 m and is added to the copied values). Save locations (results or right-clicked points) for this session and download them as CSV.</p>
+      <p class="sub">Type a place name (e.g. &ldquo;Wangen&rdquo;): the geoportail full-text search returns its best proposals as a list, and every one of them is plotted on the geoportail basemap at once. Tick the type filters to hide kinds of results, use &ldquo;Load more&rdquo;/&ldquo;Load all&rdquo; for additional hits, hover a list entry to highlight its marker, and click one to zoom to it and copy its coordinates. Use the reference-system selector to copy WGS84, Gauss-Lux (EPSG:2169, shown as full numbers in metres &mdash; no decimal points) or Web Mercator (EPSG:3857) values &mdash; the result list, the selection bar, the right-click menu and the CSV export all follow the selected system. Right-click anywhere on the map to copy that point&rsquo;s coordinates or to draw an accuracy circle (the radius snaps to round values like 10/25/50/100/250/500 m and is added to the copied values). Save locations (results or right-clicked points) for this session and download them as CSV. You can also paste coordinates to plot them on the map &mdash; WGS84 as <code>49.8508013 6.0897494</code> (order auto-detected) or <code>49.8508013N, 6.0897494E</code>, and Gauss-Lux (EPSG:2169) as <code>80434 75312</code> (E N in metres) &mdash; one pair per line &mdash; and tick &ldquo;Adresses&rdquo; in the map control to overlay the house numbers of the BD-Adresses layer.</p>
     </div>
   </header>
   <div id="app">
@@ -96,6 +99,12 @@ button.sm:hover{background:var(--ac2)}
           <button type="submit" form="f">Search</button>
           <label for="crsSel">Reference system</label>
           <select id="crsSel" aria-label="Reference system used for coordinates"></select>
+        </div>
+        <form id="cf"><input id="cq" type="text" placeholder='Paste coordinates: 49.8508013 6.0897494 · 49.8508013N, 6.0897494E · Gauss-Lux 80434 75312' autocomplete="off" aria-label="Paste coordinates to plot on the map"></form>
+        <div class="row">
+          <button type="submit" form="cf">Show on map</button>
+          <button type="button" id="clearCoordsBtn" class="sm">Clear points</button>
+          <span class="hint">WGS84 lat lon or N/E letters, Gauss-Lux E N (metres), one pair per line</span>
         </div>
       </div>
       <div id="status">Type at least 2 characters.</div>
@@ -151,6 +160,9 @@ var MAXLIMIT = 200;   /* the API caps limit at 200 */
 
 var form = document.getElementById('f');
 var qEl = document.getElementById('q');
+var cqForm = document.getElementById('cf');
+var cqEl = document.getElementById('cq');
+var clearCoordsBtn = document.getElementById('clearCoordsBtn');
 var statusEl = document.getElementById('status');
 var listEl = document.getElementById('results');
 var moreWrap = document.getElementById('moreWrap');
@@ -182,6 +194,7 @@ var knownTypes = [];     /* layer names seen so far, for the type filters */
 var enabled = {};        /* layer name -> checkbox state */
 var ftimer = null;
 var selIdx = -1;
+var selItem = null;     /* {ll, label, layerName} currently shown in the selection bar (result or pasted point) */
 var radiusMode = null;  /* {origin, originLl, radius} while drawing a radius */
 var committed = null;   /* {origin, ll, radius} of the kept circle */
 var ctxCoord = null;    /* EPSG:3857 coordinate of the last right-click */
@@ -244,16 +257,119 @@ function setCrs(code){
   activeCrs = code;
   crsSel.value = code;
   if(lastFeats && currentQuery){
-    var si = selIdx;
+    var si = selIdx, keepItem = selItem;
     render(lastFeats, currentQuery, false);
     if(si >= 0 && items[si]) showSel(si);
-  }
+    else if(keepItem && keepItem.feat){ selItem = keepItem; activeLl = keepItem.ll; renderSelBar(); selBar.hidden = false; }
+  } else if(selItem) renderSelBar();
   if(activeLl) updateFmtOptions(activeLl);
   renderSaved();
   if(!ctxMenu.hidden && ctxLl) openCtx(map.getPixelFromCoordinate(ol.proj.fromLonLat(ctxLl)), ctxLl);
   setStatus('Reference system: ' + cd.label + ' — list, copies and CSV now use ' + code + '.');
 }
 crsSel.addEventListener('change', function(){ setCrs(crsSel.value); });
+
+/* ----- pasted-coordinate parsing -----
+   One pair per line (lines split on newline or ';'):
+     49.8508013 6.0897494        WGS84 lat lon — order auto-detected via the Luxembourg bounds
+     6.0897494 49.8508013        WGS84 lon lat
+     49.8508013N, 6.0897494E     hemisphere letters (N/S = latitude, E/W = longitude), also "N 49.85, E 6.09"
+     80434 75312                 Gauss-Lux EPSG:2169 easting/northing in metres (values > 90 auto-detected)
+     E 80434, N 75312 / 80434E 75312N   letters read as axis labels when the values are projected
+     EPSG:2169 80434 75312 · gauss … · 2169: …    explicit Gauss-Lux label
+     EPSG:3857 684123 6580123 · web mercator …    explicit Web Mercator (values > 500000 auto-detected as 3857)
+   Decimal commas are accepted (49,85 6,09).
+   Returns {points:[{ll:[lon,lat], label, crs}], errors:[..], strict:bool} —
+   strict is true when the input clearly is coordinates (decimal points,
+   hemisphere letters, a CRS label or projected-metre values) and not a place
+   name; the main search box uses it to divert to plotting instead of search. */
+var CRS_LABEL_RE = /^\s*(?:epsg\s*[:\-]?\s*|crs\s*[:\-]?\s*)?(2169|4326|3857|gauss(?:\s*-\s*lux)?|luref|wgs\s*84|web\s*mercator|mercator)\b\s*[:,\-]?\s*/i;
+var CRS_LABEL_MAP = {
+  '2169': 'EPSG:2169', 'gauss': 'EPSG:2169', 'gauss-lux': 'EPSG:2169', 'luref': 'EPSG:2169',
+  '4326': 'EPSG:4326', 'wgs84': 'EPSG:4326', 'wgs 84': 'EPSG:4326',
+  '3857': 'EPSG:3857', 'web mercator': 'EPSG:3857', 'mercator': 'EPSG:3857'
+};
+var COORD_NUM_RE = /(?:([NSEWnsew])\s*)?(-?\d+(?:[.,]\d+)?)\s*([NSEWnsew])?/g;
+var LUX_LAT = [49.0, 50.5], LUX_LON = [5.5, 6.8];
+function parseCoords(text){
+  var points = [], errors = [], strict = false;
+  String(text == null ? '' : text).split(/[\r\n;]+/).forEach(function(raw, li){
+    var line = raw.trim();
+    if(!line) return;
+    var crs = null;
+    var m = line.match(CRS_LABEL_RE);
+    if(m){
+      var key = m[1].toLowerCase().replace(/\s+/g, ' ').replace('gauss - lux', 'gauss-lux');
+      crs = CRS_LABEL_MAP[key] || null;
+      line = line.slice(m[0].length);
+      strict = true;
+    }
+    var toks = [];
+    var leftover = line.replace(COORD_NUM_RE, function(w, pre, num, post){
+      toks.push({num: parseFloat(num.replace(',', '.')), hemi: (pre || post || '').toUpperCase() || null, dec: /[.,]/.test(num)});
+      return ' ';
+    });
+    if(/[^\s,;]/.test(leftover)){ errors.push('line ' + (li + 1) + ': unexpected text — "' + raw.trim() + '"'); return; }
+    if(toks.length !== 2){ errors.push('line ' + (li + 1) + ': expected 2 numbers, got ' + toks.length + ' — "' + raw.trim() + '"'); return; }
+    toks.forEach(function(t){ if(t.hemi || t.dec) strict = true; });
+    var a = toks[0].num, b = toks[1].num;
+    var hemiA = toks[0].hemi, hemiB = toks[1].hemi;
+    if(!isFinite(a) || !isFinite(b)){ errors.push('line ' + (li + 1) + ': not finite — "' + raw.trim() + '"'); return; }
+    /* pick the CRS: an explicit label wins; otherwise by magnitude — both
+       values within ±90 are geographic, both above 90 (and ≤ 500000) are
+       Gauss-Lux metres, anything above 500000 is Web Mercator metres */
+    var crsUsed = crs;
+    if(!crsUsed){
+      var A = Math.abs(a), B = Math.abs(b);
+      if(A <= 90 && B <= 90) crsUsed = 'EPSG:4326';
+      else if(A > 500000 || B > 500000) crsUsed = 'EPSG:3857';
+      else if(A > 90 && B > 90) crsUsed = 'EPSG:2169';
+      else crsUsed = 'EPSG:4326';
+    }
+    if(crsUsed !== 'EPSG:4326') strict = true;
+    var ll = null, lat = null, lon = null;
+    if(crsUsed === 'EPSG:4326'){
+      if(hemiA || hemiB){
+        /* letters are hemisphere signs: N/S → latitude, E/W → longitude */
+        toks.forEach(function(t){
+          if(!t.hemi) return;
+          if(t.hemi === 'N' || t.hemi === 'S'){ if(lat === null) lat = (t.hemi === 'S' ? -1 : 1) * Math.abs(t.num); }
+          else if(lon === null) lon = (t.hemi === 'W' ? -1 : 1) * Math.abs(t.num);
+        });
+        if(lat === null || lon === null){
+          errors.push('line ' + (li + 1) + ': need one N/S and one E/W value — "' + raw.trim() + '"');
+          return;
+        }
+      } else {
+        /* no letters: detect the order from the Luxembourg bounds, default lat lon */
+        var aLat = a >= LUX_LAT[0] && a <= LUX_LAT[1], aLon = a >= LUX_LON[0] && a <= LUX_LON[1];
+        var bLat = b >= LUX_LAT[0] && b <= LUX_LAT[1], bLon = b >= LUX_LON[0] && b <= LUX_LON[1];
+        if(aLon && bLat){ lon = a; lat = b; }
+        else { lat = a; lon = b; }   /* lat lon — also covers aLat && bLon and ambiguous pairs */
+      }
+      if(Math.abs(lat) > 90 || Math.abs(lon) > 180){
+        errors.push('line ' + (li + 1) + ': latitude/longitude out of range — "' + raw.trim() + '"');
+        return;
+      }
+      ll = [lon, lat];
+    } else {
+      /* projected metres: first value = E/X, second = N/Y (letters only reorder) */
+      if(!crsAvailable(crsDef(crsUsed))){
+        errors.push('line ' + (li + 1) + ': ' + crsUsed + ' needs proj4, which failed to load — paste WGS84 instead');
+        return;
+      }
+      var x = a, y = b;
+      if(hemiA === 'N' || hemiA === 'Y' || hemiB === 'E' || hemiB === 'X'){ x = b; y = a; }
+      ll = ol.proj.transform([x, y], crsUsed, 'EPSG:4326');
+    }
+    if(!ll || !isFinite(ll[0]) || !isFinite(ll[1]) || Math.abs(ll[0]) > 180 || Math.abs(ll[1]) > 90){
+      errors.push('line ' + (li + 1) + ': converted point out of range — "' + raw.trim() + '"');
+      return;
+    }
+    points.push({ll: ll, label: raw.trim(), crs: crsUsed});
+  });
+  return {points: points, errors: errors, strict: strict};
+}
 
 /* geoportail WMTS (KVP GetTile). Both tile matrix sets are the standard
    WebMercatorQuad grid (origin -20037508.34, 256 px tiles, halving scales) —
@@ -287,6 +403,20 @@ function makeBaseSource(bm){
   });
 }
 var baseLayer = new ol.layer.Tile({source: makeBaseSource(basemapByValue('basemap'))});
+
+/* address numbers (house numbers) from BD-Adresses, as a toggleable overlay:
+   WMTS layer "addresses" ("Points adresse") on the same GLOBAL_WEBMERCATOR_4_V3
+   grid as the ortho layers — dataset:
+   https://data.public.lu/fr/datasets/adresses-georeferencees-bd-adresses/ */
+var addrLayer = new ol.layer.Tile({
+  source: new ol.source.XYZ({
+    tileUrlFunction: tileUrlFunction({value: 'addresses', tms: 'GLOBAL_WEBMERCATOR_4_V3', fmt: 'image/png', maxZoom: 21}),
+    maxZoom: 21,
+    attributions: 'Num&eacute;ros d&rsquo;adresse &copy; <a href="https://data.public.lu/fr/datasets/adresses-georeferencees-bd-adresses/" target="_blank" rel="noopener">BD-Adresses</a> &mdash; Administration du cadastre et de la topographie, Grand-Duch&eacute; de Luxembourg'
+  }),
+  visible: false,
+  zIndex: 2
+});
 
 function styleFor(f){
   var hl = !!f.get('hl');
@@ -368,12 +498,36 @@ var savedLayer = new ol.layer.Vector({
   }
 });
 
+/* pasted coordinates (purple numbered markers) */
+var coordSource = new ol.source.Vector();
+var coordLayer = new ol.layer.Vector({
+  source: coordSource,
+  zIndex: 9,
+  style: function(f){
+    var hl = !!f.get('hl');
+    return new ol.style.Style({
+      image: new ol.style.Circle({
+        radius: hl ? 13 : 10,
+        fill: new ol.style.Fill({color: hl ? '#FFCD00' : '#8E44AD'}),
+        stroke: new ol.style.Stroke({color: '#FFFFFF', width: hl ? 3 : 2})
+      }),
+      text: new ol.style.Text({
+        text: String(f.get('rank')),
+        font: '700 12px Inter, system-ui, sans-serif',
+        fill: new ol.style.Fill({color: '#FFFFFF'}),
+        textBaseline: 'middle'
+      })
+    });
+  }
+});
+var coordItems = [];   /* [{feat, ll, label, layerName}] pasted points currently on the map */
+
 var center = ol.proj.fromLonLat([6.1296, 49.6116]);
 var lo = ol.proj.fromLonLat([5.70, 49.40]);
 var hi = ol.proj.fromLonLat([6.55, 50.19]);
 var map = new ol.Map({
   target: 'map',
-  layers: [baseLayer, resultLayer, ctxLayer, circleLayer, draftLayer, savedLayer],
+  layers: [baseLayer, addrLayer, resultLayer, ctxLayer, circleLayer, draftLayer, savedLayer, coordLayer],
   view: new ol.View({
     center: center,
     zoom: 8,
@@ -398,9 +552,92 @@ bgSel.addEventListener('change', function(){
 });
 var bgWrap = document.createElement('div');
 bgWrap.className = 'ol-control ol-top ol-right ol-bgctl';
-bgWrap.title = 'Basemap';
+bgWrap.title = 'Basemap and overlays';
 bgWrap.appendChild(bgSel);
+/* toggle for the address-numbers overlay (BD-Adresses) */
+var addrToggle = document.createElement('input');
+addrToggle.type = 'checkbox';
+addrToggle.id = 'addrToggle';
+addrToggle.setAttribute('aria-label', 'Show address numbers (BD-Adresses layer)');
+var ovlLabel = document.createElement('label');
+ovlLabel.className = 'ol-ovl';
+ovlLabel.appendChild(addrToggle);
+ovlLabel.appendChild(document.createTextNode('Adresses (n° rue)'));
+bgWrap.appendChild(ovlLabel);
 map.addControl(new ol.control.Control({element: bgWrap}));
+addrToggle.addEventListener('change', function(){
+  addrLayer.setVisible(addrToggle.checked);
+  setStatus(addrToggle.checked
+    ? 'Address numbers shown (BD-Adresses, WMTS layer "addresses").'
+    : 'Address numbers hidden.');
+});
+
+/* ----- plot pasted coordinates on the map ----- */
+function plotCoords(pc){
+  coordSource.clear();
+  coordItems = [];
+  var ext = [Infinity, Infinity, -Infinity, -Infinity];
+  pc.points.forEach(function(p, i){
+    var coord = ol.proj.fromLonLat(p.ll);
+    var f = new ol.Feature({geometry: new ol.geom.Point(coord)});
+    f.set('kind', 'coord');
+    f.set('rank', i + 1);
+    f.set('hl', false);
+    coordSource.addFeature(f);
+    coordItems.push({feat: f, ll: p.ll, label: 'Point ' + (i + 1) + ': ' + p.label, layerName: 'pasted ' + p.crs});
+    ext[0] = Math.min(ext[0], coord[0]); ext[1] = Math.min(ext[1], coord[1]);
+    ext[2] = Math.max(ext[2], coord[0]); ext[3] = Math.max(ext[3], coord[1]);
+  });
+  if(coordItems.length){
+    var v = map.getView();
+    if(ext[2] - ext[0] < 1 && ext[3] - ext[1] < 1){
+      v.setCenter([ext[0], ext[1]]);
+      v.setZoom(16);
+    } else {
+      v.fit(ext, {padding: [60, 60, 60, 60], maxZoom: 16, duration: 400});
+    }
+    hideSel();
+  }
+  var msg = 'Plotted ' + coordItems.length + ' coordinate' + (coordItems.length > 1 ? 's' : '') +
+    ' — click a marker to copy or save it (shown in ' + activeCrs + ').';
+  if(pc.errors.length) msg += ' ' + pc.errors.length + ' line(s) not parsed: ' + pc.errors.join(' | ');
+  setStatus(msg, pc.errors.length > 0 && !pc.points.length);
+}
+
+function clearCoords(){
+  coordSource.clear();
+  coordItems = [];
+  setStatus('Pasted points cleared.');
+}
+
+function showCoordSel(it){
+  selIdx = -1;
+  selItem = it;
+  activeLl = it.ll;
+  map.getView().animate({center: it.feat.getGeometry().getCoordinates(), zoom: 16, duration: 450});
+  renderSelBar();
+  selBar.hidden = false;
+}
+
+cqForm.addEventListener('submit', function(e){
+  e.preventDefault();
+  var pc = parseCoords(cqEl.value);
+  if(!pc.points.length){
+    setStatus(pc.errors.length ? 'Could not parse coordinates: ' + pc.errors.join(' | ')
+                               : 'Paste coordinates first, e.g. 49.8508013 6.0897494', true);
+    return;
+  }
+  plotCoords(pc);
+});
+var cqTimer = null;
+cqEl.addEventListener('input', function(){
+  clearTimeout(cqTimer);
+  cqTimer = setTimeout(function(){
+    var pc = parseCoords(cqEl.value);
+    if(pc.points.length) plotCoords(pc);
+  }, 400);
+});
+clearCoordsBtn.addEventListener('click', clearCoords);
 
 var items = [];
 var ctrl = null;
@@ -483,15 +720,22 @@ function snapRadius(m){
   return best;
 }
 
+/* render the selection bar from selItem (a result item or a pasted point) */
+function renderSelBar(){
+  if(!selItem) return;
+  selTxt.innerHTML = '<b>' + esc(selItem.label) + '</b>' +
+    '<span class="coords">' + fmtCoord(selItem.ll, 'deg', radiusFor(selItem.ll)) + ' (' + activeCrs + ')' +
+    (selItem.layerName ? ' · ' + esc(selItem.layerName) : '') + '</span>';
+  updateFmtOptions(selItem.ll);
+}
+
 function showSel(i){
   var it = items[i];
   if(!it) return;
   selIdx = i;
+  selItem = it;
   activeLl = it.ll;
-  selTxt.innerHTML = '<b>' + esc(it.label) + '</b>' +
-    '<span class="coords">' + fmtCoord(it.ll, 'deg', radiusFor(it.ll)) + ' (' + activeCrs + ')' +
-    (it.layerName ? ' · ' + esc(it.layerName) : '') + '</span>';
-  updateFmtOptions(it.ll);
+  renderSelBar();
   selBar.hidden = false;
 }
 
@@ -509,6 +753,7 @@ function updateFmtOptions(ll){
 function hideSel(){
   selBar.hidden = true;
   selIdx = -1;
+  selItem = null;
 }
 
 function fallbackCopy(text){
@@ -533,8 +778,8 @@ function copyText(text, cb){
 }
 
 copyBtn.addEventListener('click', function(){
-  if(selIdx < 0 || !items[selIdx]) return;
-  copyText(fmtCoord(items[selIdx].ll, fmtSel.value, radiusFor(items[selIdx].ll)), function(ok){
+  if(!selItem) return;
+  copyText(fmtCoord(selItem.ll, fmtSel.value, radiusFor(selItem.ll)), function(ok){
     copyBtn.textContent = ok ? 'Copied!' : 'Copy failed';
     setTimeout(function(){ copyBtn.textContent = 'Copy'; }, 1500);
   });
@@ -916,6 +1161,13 @@ function run(query){
     setStatus('Type at least 2 characters.');
     return;
   }
+  /* a query that is clearly coordinates (decimal points, N/E letters, a CRS
+     label or projected-metre values) is plotted on the map instead of searched */
+  var pc = parseCoords(qv);
+  if(pc.points.length && pc.strict){
+    plotCoords(pc);
+    return;
+  }
   currentQuery = qv;
   doFetch(PAGE, true);
 }
@@ -1016,9 +1268,8 @@ function renderSaved(){
 }
 
 saveSelBtn.addEventListener('click', function(){
-  if(selIdx < 0 || !items[selIdx]) return;
-  var it = items[selIdx];
-  saveLocation(it.label, it.ll, it.layerName, radiusFor(it.ll));
+  if(!selItem) return;
+  saveLocation(selItem.label, selItem.ll, selItem.layerName, radiusFor(selItem.ll));
 });
 savePtBtn.addEventListener('click', function(){
   if(!ctxLl) return;
@@ -1080,7 +1331,13 @@ map.on('click', function(e){
   hideCtx();
   clearCtxPoint();
   var hit = null;
-  map.forEachFeatureAtPixel(e.pixel, function(f){ hit = f; return true; }, {layerFilter: function(l){ return l === resultLayer; }});
+  map.forEachFeatureAtPixel(e.pixel, function(f){ hit = f; return true; }, {layerFilter: function(l){ return l === resultLayer || l === coordLayer; }});
+  if(hit && hit.get('kind') === 'coord'){
+    var ci = null;
+    coordItems.forEach(function(it){ if(it.feat === hit) ci = it; });
+    if(ci) showCoordSel(ci);
+    return;
+  }
   if(hit){
     var i = hit.get('idx');
     setHl(i, true);
@@ -1091,10 +1348,11 @@ map.on('click', function(e){
 
 map.on('pointermove', function(e){
   if(radiusMode){ updateRadiusDraft(e); return; }
-  var hit = map.forEachFeatureAtPixel(e.pixel, function(f){ return f; }, {layerFilter: function(l){ return l === resultLayer; }});
+  var hit = map.forEachFeatureAtPixel(e.pixel, function(f){ return f; }, {layerFilter: function(l){ return l === resultLayer || l === coordLayer; }});
   map.getTargetElement().style.cursor = hit ? 'pointer' : '';
-  var idx = hit ? hit.get('idx') : -1;
+  var idx = (hit && hit.get('kind') !== 'coord') ? hit.get('idx') : -1;
   items.forEach(function(it, i){ setHl(i, i === idx); });
+  coordItems.forEach(function(it){ it.feat.set('hl', it.feat === hit); });
 });
 
 loadSaved();
