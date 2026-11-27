@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="LuxGeoRefer — full-text place search on the Luxembourg geoportail API: results are listed and all plotted at once on the geoportail basemap — filter by type, load more or all, hover to highlight, click to zoom and copy its coordinates in the selected reference system (WGS84, Gauss-Lux as full numbers in metres, or Web Mercator), save locations for the session and download them as CSV; right-click the map to copy, save or circle any point. Paste coordinates (WGS84 lat/lon or with N/E letters, Gauss-Lux E/N in metres) to plot them on the map, and tick the Adresses overlay to show house numbers (BD-Adresses).">
+<meta name="description" content="LuxGeoRefer — full-text place search on the Luxembourg geoportail API: results are listed and all plotted at once on the geoportail basemap — filter by type, load more or all, hover to highlight, click to zoom and copy its coordinates in the selected reference system (WGS84, Gauss-Lux as full numbers in metres, or Web Mercator), save locations for the session and download them as CSV; right-click the map to copy, save or circle any point. Paste coordinates (WGS84 lat/lon or with N/E letters, Gauss-Lux E/N in metres) to plot them on the map, tick the Adresses overlay to show house numbers (BD-Adresses), and click an empty spot of the map to reverse-geocode the point and get its address or nearest address (apiv3 geocode/reverse).">
 <title>LuxGeoRefer</title>
 <link rel="stylesheet" href="../assets/theme.css">
 <link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
@@ -19,6 +19,14 @@ main{flex:1;min-height:0;display:flex;flex-direction:column}
 .hdr{display:flex;align-items:center;padding:18px 22px;background:linear-gradient(130deg,var(--hdr1),var(--hdr2));color:var(--hdr-fg)}
 .hdr h1{font-size:22px;margin:0 0 4px}
 .hdr .sub{margin:0;color:var(--hdr-sub);max-width:75ch}
+/* collapsible header info box: collapsed by default, one-line summary */
+.hdr details.sub{max-width:110ch}
+.hdr summary{cursor:pointer;color:var(--hdr-sub);font-size:13px;font-weight:600;display:inline-flex;gap:7px;align-items:center;list-style:none;user-select:none}
+.hdr summary::-webkit-details-marker{display:none}
+.hdr summary::before{content:'+';display:inline-block;width:15px;height:15px;line-height:13px;text-align:center;border:1px solid var(--hdr-sub);border-radius:4px;font-weight:700;flex:none}
+.hdr details[open] summary::before{content:'\2013'}
+.hdr summary:hover{color:var(--hdr-fg)}
+.hdr details.sub[open] .sub{margin-top:6px;max-height:38vh;overflow-y:auto}
 #app{flex:1;min-height:0;display:grid;grid-template-columns:390px minmax(0,1fr)}
 #side{display:flex;flex-direction:column;min-height:0;background:var(--card);border-right:1px solid var(--bd)}
 #side .search{padding:14px 16px;border-bottom:1px solid var(--bd);display:flex;flex-direction:column;gap:9px}
@@ -88,7 +96,10 @@ button.sm:hover{background:var(--ac2)}
   <header class="hdr">
     <div>
       <h1>LuxGeoRefer</h1>
-      <p class="sub">Type a place name (e.g. &ldquo;Wangen&rdquo;): the geoportail full-text search returns its best proposals as a list, and every one of them is plotted on the geoportail basemap at once. Tick the type filters to hide kinds of results, use &ldquo;Load more&rdquo;/&ldquo;Load all&rdquo; for additional hits, hover a list entry to highlight its marker, and click one to zoom to it and copy its coordinates. Use the reference-system selector to copy WGS84, Gauss-Lux (EPSG:2169, shown as full numbers in metres &mdash; no decimal points) or Web Mercator (EPSG:3857) values &mdash; the result list, the selection bar, the right-click menu and the CSV export all follow the selected system. Right-click anywhere on the map to copy that point&rsquo;s coordinates or to draw an accuracy circle (the radius snaps to round values like 10/25/50/100/250/500 m and is added to the copied values). Save locations (results or right-clicked points) for this session and download them as CSV. You can also paste coordinates to plot them on the map &mdash; WGS84 as <code>49.8508013 6.0897494</code> (order auto-detected) or <code>49.8508013N, 6.0897494E</code>, and Gauss-Lux (EPSG:2169) as <code>80434 75312</code> (E N in metres) &mdash; one pair per line &mdash; and tick &ldquo;Adresses&rdquo; in the map control to overlay the house numbers of the BD-Adresses layer.</p>
+      <details class="sub" id="hdrInfo">
+      <summary>About this tool (place search, paste coordinates, reverse geocode on click, address-numbers layer)</summary>
+      <p class="sub">Type a place name (e.g. &ldquo;Wangen&rdquo;): the geoportail full-text search returns its best proposals as a list, and every one of them is plotted on the geoportail basemap at once. Tick the type filters to hide kinds of results, use &ldquo;Load more&rdquo;/&ldquo;Load all&rdquo; for additional hits, hover a list entry to highlight its marker, and click one to zoom to it and copy its coordinates. Use the reference-system selector to copy WGS84, Gauss-Lux (EPSG:2169, shown as full numbers in metres &mdash; no decimal points) or Web Mercator (EPSG:3857) values &mdash; the result list, the selection bar, the right-click menu and the CSV export all follow the selected system. Right-click anywhere on the map to copy that point&rsquo;s coordinates or to draw an accuracy circle (the radius snaps to round values like 10/25/50/100/250/500 m and is added to the copied values). Save locations (results or right-clicked points) for this session and download them as CSV. You can also paste coordinates to plot them on the map &mdash; WGS84 as <code>49.8508013 6.0897494</code> (order auto-detected) or <code>49.8508013N, 6.0897494E</code>, and Gauss-Lux (EPSG:2169) as <code>80434 75312</code> (E N in metres) &mdash; one pair per line &mdash; and tick &ldquo;Adresses&rdquo; in the map control to overlay the house numbers of the BD-Adresses layer. Click on an empty spot of the map (or choose it in the right-click menu) to reverse-geocode that point and get its address or nearest address via the apiv3 <code>geocode/reverse</code> API.</p>
+      </details>
     </div>
   </header>
   <div id="app">
@@ -144,6 +155,7 @@ button.sm:hover{background:var(--ac2)}
         <hr>
         <button type="button" id="drawBtn" class="txt">Draw radius circle from this point</button>
         <button type="button" id="savePtBtn" class="txt">Save this point</button>
+        <button type="button" id="revBtn" class="txt">Find address here (reverse geocode)</button>
         <button type="button" id="clearBtn" class="txt" hidden>Clear circle</button>
       </div>
     </div>
@@ -154,6 +166,7 @@ button.sm:hover{background:var(--ac2)}
 'use strict';
 
 var API = 'https://apiv4.geoportail.lu/fulltextsearch';
+var REV_API = 'https://apiv3.geoportail.lu/geocode/reverse';
 var WMTS = 'https://wmts1.geoportail.lu/opendata/service';
 var PAGE = 10;        /* results per fetch */
 var MAXLIMIT = 200;   /* the API caps limit at 200 */
@@ -183,6 +196,7 @@ var dlBtn = document.getElementById('dlBtn');
 var clearSavedBtn = document.getElementById('clearSavedBtn');
 var saveSelBtn = document.getElementById('saveSelBtn');
 var savePtBtn = document.getElementById('savePtBtn');
+var revBtn = document.getElementById('revBtn');
 var crsSel = document.getElementById('crsSel');
 var limitTarget = PAGE;  /* limit used by the last fetch */
 var lastFeats = null;    /* raw GeoJSON features of the last fetch (for CRS re-render) */
@@ -641,6 +655,7 @@ clearCoordsBtn.addEventListener('click', clearCoords);
 
 var items = [];
 var ctrl = null;
+var revCtrl = null;   /* AbortController of the running reverse-geocode request */
 
 function setStatus(msg, isErr){
   statusEl.textContent = msg;
@@ -836,6 +851,65 @@ clearBtn.addEventListener('click', function(){
   clearCommitted();
   hideCtx();
   setStatus('Circle cleared.');
+});
+
+/* ----- reverse geocoding (apiv3 geocode/reverse) -----
+   GET .../geocode/reverse?lon=..&lat=..  (or easting/northing in EPSG:2169)
+   returns {count, results:[{street, number, postal_code, locality, commune,
+   distance (m), geom (EPSG:2169 point), geomlonlat (WGS84 [lon, lat])}]},
+   nearest first. We query with lon/lat and show the best hit in the
+   selection bar; the copied/saved point is the address position (geomlonlat). */
+function formatAddress(r){
+  var line1 = ((r.number || '') + ' ' + (r.street || '')).trim();
+  var line2 = ((r.postal_code || '') + ' ' + (r.locality || r.commune || '')).trim();
+  var parts = [];
+  if(line1) parts.push(line1);
+  if(line2) parts.push(line2);
+  if(!parts.length) parts.push('(unnamed place)');
+  return parts.join(', ');
+}
+function reverseGeocode(ll){
+  if(revCtrl) revCtrl.abort();
+  revCtrl = new AbortController();
+  setStatus('Reverse geocoding ' + fmtCoord(ll, 'deg', null) + ' …');
+  var url = REV_API + '?lon=' + ll[0].toFixed(6) + '&lat=' + ll[1].toFixed(6);
+  fetch(url, {signal: revCtrl.signal})
+    .then(function(r){
+      if(!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    })
+    .then(function(data){
+      var res = (data && data.results) || [];
+      if(!res.length){
+        setStatus('No address found within reach of ' + fmtCoord(ll, 'deg', null) + '.', true);
+        return;
+      }
+      var best = res[0];
+      var addrLl = ll;
+      if(best.geomlonlat && Array.isArray(best.geomlonlat.coordinates) && best.geomlonlat.coordinates.length === 2
+         && isFinite(best.geomlonlat.coordinates[0]) && isFinite(best.geomlonlat.coordinates[1])){
+        addrLl = [best.geomlonlat.coordinates[0], best.geomlonlat.coordinates[1]];
+      }
+      var label = formatAddress(best);
+      selIdx = -1;
+      selItem = {ll: addrLl, label: label,
+        layerName: 'reverse geocode' + (best.distance != null ? ' · ' + Math.round(best.distance) + ' m away' : '')};
+      activeLl = addrLl;
+      renderSelBar();
+      selBar.hidden = false;
+      setStatus('Address at ' + fmtCoord(ll, 'deg', null) + ': ' + label +
+        (res.length > 1 ? ' (nearest of ' + res.length + ' results)' : '') +
+        ' — the selection bar copies/saves the address position.');
+    })
+    .catch(function(e){
+      if(e && e.name === 'AbortError') return;
+      setStatus('Reverse geocoding failed: ' + (e && e.message ? e.message : e), true);
+    });
+}
+revBtn.addEventListener('click', function(){
+  if(!ctxLl) return;
+  reverseGeocode(ctxLl);
+  hideCtx();
 });
 
 var ctxTimer = null;
@@ -1343,7 +1417,17 @@ map.on('click', function(e){
     setHl(i, true);
     select(i);
     setTimeout(function(){ setHl(i, false); }, 1500);
+    return;
   }
+  /* clicked on an empty spot of the map: reverse-geocode the point to get
+     its address / nearest address, and mark the clicked point temporarily */
+  var coord = map.getEventCoordinate(e.originalEvent);
+  var ll = ol.proj.toLonLat(coord);
+  ctxSource.clear();
+  ctxSource.addFeature(new ol.Feature({geometry: new ol.geom.Point(coord)}));
+  if(ctxTimer) clearTimeout(ctxTimer);
+  ctxTimer = setTimeout(clearCtxPoint, 12000);
+  reverseGeocode(ll);
 });
 
 map.on('pointermove', function(e){
@@ -1355,9 +1439,17 @@ map.on('pointermove', function(e){
   coordItems.forEach(function(it){ it.feat.set('hl', it.feat === hit); });
 });
 
+/* collapsible header info box — remember the open state for the session */
+var hdrInfo = document.getElementById('hdrInfo');
+if(hdrInfo){
+  try { if(sessionStorage.getItem('publicthings.luxgeorefer.infoOpen') === '1') hdrInfo.open = true; } catch(e){}
+  hdrInfo.addEventListener('toggle', function(){
+    try { sessionStorage.setItem('publicthings.luxgeorefer.infoOpen', hdrInfo.open ? '1' : '0'); } catch(e){}
+  });
+}
+
 loadSaved();
 renderSaved();
-run('Wangen');
 })();
 </script>
 </body>
