@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="LuxGeoRefer — full-text place search on the Luxembourg geoportail API: results are listed and all plotted at once on the geoportail basemap — filter by type, load more or all, hover to highlight, click to zoom and copy its coordinates in the selected reference system (WGS84, Gauss-Lux as full numbers in metres, or Web Mercator), save locations for the session (optional personal name) and download them as CSV with the nearest address and its distance in metres looked up automatically; right-click the map to copy, save or circle any point. Paste coordinates (WGS84 lat/lon or with N/E letters, Gauss-Lux E/N in metres) to plot them on the map, tick the Adresses overlay to show house numbers (BD-Adresses), tick the Communes overlay for the official commune borders with their names (ACT &ldquo;Limites administratives&rdquo; on data.public.lu) — every search result is also tagged with its commune — and click an empty spot of the map to reverse-geocode the point and get its address or nearest address (apiv3 geocode/reverse — the address is plotted as a point with a distance connector line when it lies in Luxembourg).">
+<meta name="description" content="LuxGeoRefer — full-text place search on the Luxembourg geoportail API: results are listed and all plotted at once on the geoportail basemap — filter by type, load more or all, hover to highlight, click to zoom and copy its coordinates in the selected reference system (WGS84, Gauss-Lux as full numbers in metres, or Web Mercator), save locations for the session (optional personal name) and download them as CSV with the nearest address and its distance in metres looked up automatically; right-click the map to copy, save or circle any point. Paste coordinates (WGS84 lat/lon or with N/E letters, Gauss-Lux E/N in metres) to plot them on the map, tick the Adresses overlay to show house numbers (BD-Adresses), tick the Communes overlay for the official commune borders with their names (ACT &ldquo;Limites administratives&rdquo; on data.public.lu) — every search result is also tagged with its commune — and click an empty spot of the map to reverse-geocode the point and get its address or nearest address (apiv3 geocode/reverse — the address is plotted as a point with a distance connector line when it lies in Luxembourg); one map-layers panel combines basemap selection, the address/commune overlays and a search of the public geoportail.lu WMS/WMTS layer catalogue whose layers can be shown as basemap or as overlay.">
 <title>LuxGeoRefer</title>
 <link rel="stylesheet" href="../assets/theme.css">
 <link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
@@ -71,7 +71,7 @@ select{padding:7px 9px;border:1px solid var(--bd);border-radius:var(--radius-sm)
 #ctxMenu button:hover{background:var(--ac2)}
 #ctxMenu hr{border:0;border-top:1px solid var(--bd);margin:4px 2px}
 #ctxMenu button.txt{font-family:var(--sans);font-size:12.5px;font-weight:600}
-#moreWrap[hidden],#selBar[hidden],#filterWrap[hidden],#ctxMenu[hidden],#savedWrap[hidden]{display:none}
+#moreWrap[hidden],#selBar[hidden],#filterWrap[hidden],#ctxMenu[hidden],#savedWrap[hidden],#layerPanel[hidden],#lpBody[hidden]{display:none}
 button.sm{padding:5px 10px;font-size:12px;background:transparent;color:var(--ac);border:1px solid var(--bd)}
 button.sm:hover{background:var(--ac2)}
 #savedWrap{border-top:1px solid var(--bd)}
@@ -81,14 +81,47 @@ button.sm:hover{background:var(--ac2)}
 #savedList li{display:flex;gap:10px;align-items:flex-start;padding:7px 8px;border:1px solid transparent;border-radius:var(--radius-sm);cursor:pointer}
 #savedList li:hover{background:var(--ac2);border-color:var(--ac)}
 #savedList .save,#results li .save{margin-left:auto;flex:none}
-/* basemap switcher + overlay toggles, injected into the map as an ol control (top right) */
-.ol-bgctl{top:.5em;right:.5em;background:var(--card);border:1px solid var(--bd);box-shadow:var(--sh);border-radius:var(--radius-sm);padding:3px 6px;display:flex;flex-direction:column;gap:2px}
-.ol-bgctl select{border:0;background:transparent;color:var(--fg);font:600 12.5px var(--sans);padding:3px 4px;cursor:pointer;max-width:180px}
-.ol-ovl{display:flex;align-items:center;gap:4px;font:600 11.5px var(--sans);color:var(--fg);cursor:pointer;padding:1px 2px;white-space:nowrap}
+/* unified layer panel (top right of the map): basemap select, built-in
+   overlay toggles, custom catalogue overlays and the geoportail.lu layer
+   catalogue search — all in one place */
+#layerPanel{position:absolute;top:12px;right:12px;z-index:25;width:344px;max-width:calc(100% - 24px);background:var(--card);border:1px solid var(--bd);box-shadow:var(--sh);border-radius:var(--radius-sm);display:flex;flex-direction:column;max-height:calc(100% - 24px)}
+#layerPanel .lpHead{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-bottom:1px solid var(--bd);font-size:13px}
+#layerPanel .lpHead button{padding:1px 9px}
+#lpBody{display:flex;flex-direction:column;min-height:0;overflow-y:auto}
+.lpSec{padding:8px 12px;border-bottom:1px solid var(--bd)}
+.lpSec:last-child{border-bottom:0}
+.lpLbl{display:block;font:700 11px var(--sans);text-transform:uppercase;letter-spacing:.04em;color:var(--mut);margin-bottom:5px}
+#bgSel{width:100%;font-size:12.5px}
+.ol-ovl{display:flex;align-items:center;gap:4px;font:600 12px var(--sans);color:var(--fg);cursor:pointer;padding:2px 0;white-space:nowrap}
 .ol-ovl input{accent-color:var(--ac);margin:0}
+#lf{margin:0}
+#lq{width:100%;padding:8px 11px;border:1px solid var(--bd);border-radius:var(--radius-sm);background:var(--bg);color:var(--fg);font:inherit}
+#lq:focus{outline:none;border-color:var(--ac);box-shadow:var(--ring)}
+#catStatus{padding:5px 0 2px}
+#catStatus.err{color:var(--err)}
+#layerResults{list-style:none;margin:4px 0 0;padding:0;overflow-y:auto;min-height:60px;max-height:38vh}
+#layerResults li{padding:8px 9px;border:1px solid transparent;border-radius:var(--radius-sm)}
+#layerResults li:hover{background:var(--ac2);border-color:var(--ac)}
+#layerResults .lbl b{display:block;font-size:13.5px;overflow-wrap:anywhere}
+#layerResults .abstr{display:block;font-size:11.5px;color:var(--mut);margin-top:2px}
+#layerResults .catBtns{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
+button.sm.on{background:var(--ac);color:var(--on-ac);border-color:var(--ac)}
+#layerResults details{margin-top:6px;font-size:11.5px;color:var(--mut)}
+#layerResults details img{max-width:100%;margin-top:4px;border:1px solid var(--bd);border-radius:var(--radius-sm);background:#fff}
+#layerResults details a{color:var(--ac)}
+/* rows of custom catalogue overlays inside the panel */
+#catOvlList{display:flex;flex-direction:column;gap:2px;margin-top:4px;padding-top:4px;border-top:1px solid var(--bd);max-height:150px;overflow-y:auto}
+#catOvlList:empty{border-top:0;margin-top:0;padding-top:0}
+.ovlRow{display:flex;align-items:center;gap:5px;font:600 11px var(--sans);color:var(--fg)}
+.ovlRow .ovlName{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ovlRow input[type=range]{width:64px;flex:none;accent-color:var(--ac)}
+.ovlRow button{flex:none;padding:0 6px;font-size:12px;line-height:1.5;background:transparent;color:var(--mut);border:1px solid var(--bd)}
+.ovlRow button:hover{background:var(--ac2);color:var(--fg)}
 @media (max-width:880px){
   #app{grid-template-columns:1fr;grid-template-rows:minmax(170px,42%) minmax(0,1fr)}
   #side{border-right:0;border-bottom:1px solid var(--bd)}
+  #layerPanel{max-height:60%}
+  #layerResults{max-height:26vh}
 }
 </style>
 </head>
@@ -98,8 +131,8 @@ button.sm:hover{background:var(--ac2)}
     <div>
       <h1>LuxGeoRefer</h1>
       <details class="sub" id="hdrInfo">
-      <summary>About this tool (place search, paste coordinates, reverse geocode on click, address-numbers &amp; commune-borders overlays)</summary>
-      <p class="sub">Type a place name (e.g. &ldquo;Wangen&rdquo;): the geoportail full-text search returns its best proposals as a list, and every one of them is plotted on the geoportail basemap at once. Tick the type filters to hide kinds of results, use &ldquo;Load more&rdquo;/&ldquo;Load all&rdquo; for additional hits, hover a list entry to highlight its marker, and click one to zoom to it and copy its coordinates. Use the reference-system selector to copy WGS84, Gauss-Lux (EPSG:2169, shown as full numbers in metres &mdash; no decimal points) or Web Mercator (EPSG:3857) values &mdash; the result list, the selection bar, the right-click menu and the CSV export all follow the selected system. Right-click anywhere on the map to copy that point&rsquo;s coordinates or to draw an accuracy circle (the radius snaps to round values like 10/25/50/100/250/500 m and is added to the copied values). Save locations (results or right-clicked points) for this session, optionally under a personal name, and download them as CSV &mdash; the nearest address of each saved point and its distance in metres are looked up automatically and added as columns. You can also paste coordinates to plot them on the map &mdash; WGS84 as <code>49.8508013 6.0897494</code> (order auto-detected) or <code>49.8508013N, 6.0897494E</code>, and Gauss-Lux (EPSG:2169) as <code>80434 75312</code> (E N in metres) &mdash; one pair per line &mdash; and tick &ldquo;Adresses&rdquo; in the map control to overlay the house numbers of the BD-Adresses layer. Click on an empty spot of the map (or choose it in the right-click menu) to reverse-geocode that point and get its address or nearest address via the apiv3 <code>geocode/reverse</code> API. The found address is also plotted on the map as a labelled point, connected to the clicked point by a dashed line that shows the distance &mdash; only when the address lies in Luxembourg. Tick <b>Communes</b> in the map control to overlay the official borders of the ~100 communes with their names (ACT &ldquo;Limites administratives du Grand-Duch&eacute; de Luxembourg&rdquo; on data.public.lu, CC BY 4.0) &mdash; independently of the chosen basemap; each search result, pasted point and saved location is also tagged with the name of its commune (point-in-polygon against the same polygons).</p>
+      <summary>About this tool (place search, paste coordinates, reverse geocode on click, one map-layers panel with basemaps, overlays &amp; the geoportail.lu layer catalogue)</summary>
+      <p class="sub">Type a place name (e.g. &ldquo;Wangen&rdquo;): the geoportail full-text search returns its best proposals as a list, and every one of them is plotted on the geoportail basemap at once. Tick the type filters to hide kinds of results, use &ldquo;Load more&rdquo;/&ldquo;Load all&rdquo; for additional hits, hover a list entry to highlight its marker, and click one to zoom to it and copy its coordinates. Use the reference-system selector to copy WGS84, Gauss-Lux (EPSG:2169, shown as full numbers in metres &mdash; no decimal points) or Web Mercator (EPSG:3857) values &mdash; the result list, the selection bar, the right-click menu and the CSV export all follow the selected system. Right-click anywhere on the map to copy that point&rsquo;s coordinates or to draw an accuracy circle (the radius snaps to round values like 10/25/50/100/250/500 m and is added to the copied values). Save locations (results or right-clicked points) for this session, optionally under a personal name, and download them as CSV &mdash; the nearest address of each saved point and its distance in metres are looked up automatically and added as columns. You can also paste coordinates to plot them on the map &mdash; WGS84 as <code>49.8508013 6.0897494</code> (order auto-detected) or <code>49.8508013N, 6.0897494E</code>, and Gauss-Lux (EPSG:2169) as <code>80434 75312</code> (E N in metres) &mdash; one pair per line &mdash; and tick &ldquo;Adresses&rdquo; in the map control to overlay the house numbers of the BD-Adresses layer. Click on an empty spot of the map (or choose it in the right-click menu) to reverse-geocode that point and get its address or nearest address via the apiv3 <code>geocode/reverse</code> API. The found address is also plotted on the map as a labelled point, connected to the clicked point by a dashed line that shows the distance &mdash; only when the address lies in Luxembourg. Tick <b>Communes</b> in the map control to overlay the official borders of the ~100 communes with their names (ACT &ldquo;Limites administratives du Grand-Duch&eacute; de Luxembourg&rdquo; on data.public.lu, CC BY 4.0) &mdash; independently of the chosen basemap; each search result, pasted point and saved location is also tagged with the name of its commune (point-in-polygon against the same polygons). The <b>Map layers</b> panel (top right of the map) combines everything layer-related in one place: the basemap selector, the built-in <b>Adresses</b> and <b>Communes</b> overlay toggles, and a search box for the public WMS + WMTS layer catalogue of geoportail.lu &mdash; the same services that feed the site. Every catalogue hit can be added <b>as basemap</b> (it then appears as a &ldquo;catalogue: &hellip;&rdquo; entry in the basemap selector) or <b>as overlay</b> (listed in the panel with an opacity slider and a remove button). Some WMS layers have a server-side scale limit (not advertised in the capabilities &mdash; beyond it the server returns blank tiles and the layer seems to vanish when zooming, e.g. ZPIN &ldquo;&agrave; d&eacute;clarer&rdquo;); such limits are probed when a layer is added, shown as a scale chip on the result row, and applied to the layer. Added layers are remembered for the session.</p>
       </details>
     </div>
   </header>
@@ -138,6 +171,30 @@ button.sm:hover{background:var(--ac2)}
       </div>
     </aside>
     <div id="map">
+      <div id="layerPanel">
+        <div class="lpHead">
+          <b>Map layers</b>
+          <button id="lpToggle" type="button" class="sm" title="Collapse / expand the layer panel">&ndash;</button>
+        </div>
+        <div id="lpBody">
+          <div class="lpSec">
+            <label class="lpLbl" for="bgSel">Basemap</label>
+            <select id="bgSel" aria-label="Basemap"></select>
+          </div>
+          <div class="lpSec">
+            <span class="lpLbl">Overlays</span>
+            <label class="ol-ovl"><input type="checkbox" id="addrToggle" aria-label="Show address numbers (BD-Adresses layer)"> Adresses (n&deg; rue)</label>
+            <label class="ol-ovl"><input type="checkbox" id="comToggle" aria-label="Show commune borders and names"> Communes (limites + noms)</label>
+            <div id="catOvlList"></div>
+          </div>
+          <div class="lpSec">
+            <label class="lpLbl" for="lq">Layer catalogue (geoportail.lu)</label>
+            <form id="lf"><input id="lq" type="search" placeholder='Search the catalogue, e.g. "ortho", "parcelle", "nature", "PAG"&hellip;' autocomplete="off" aria-label="Search the geoportail.lu layer catalogue"></form>
+            <div id="catStatus" class="hint">Searches the public WMS + WMTS layer catalogue of geoportail.lu; add a hit as basemap or as overlay.</div>
+            <ol id="layerResults"></ol>
+          </div>
+        </div>
+      </div>
       <div id="selBar" hidden>
         <div id="selTxt"></div>
         <select id="fmtSel" aria-label="Coordinate format">
@@ -169,6 +226,11 @@ button.sm:hover{background:var(--ac2)}
 var API = 'https://apiv4.geoportail.lu/fulltextsearch';
 var REV_API = 'https://apiv3.geoportail.lu/geocode/reverse';
 var WMTS = 'https://wmts1.geoportail.lu/opendata/service';
+var WMS_URL = 'https://wms.geoportail.lu/public_map_layers/service';
+var WMTS_CAPS = WMTS + '?SERVICE=WMTS&REQUEST=GetCapabilities';
+var WMS_CAPS = WMS_URL + '?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.1.1';
+var LAYERS_KEY = 'publicthings.luxgeorefer.layers.v1';
+var LP_OPEN_KEY = 'publicthings.luxgeorefer.layerPanelOpen';
 var PAGE = 10;        /* results per fetch */
 var MAXLIMIT = 200;   /* the API caps limit at 200 */
 
@@ -401,14 +463,15 @@ function basemapByValue(v){
   for(var i = 0; i < BASEMAPS.length; i++) if(BASEMAPS[i].value === v) return BASEMAPS[i];
   return BASEMAPS[0];
 }
-function tileUrlFunction(bm){
+function wmtsTileUrl(layerId, tms, fmt){
   return function(c){
     var z = ('0' + c[0]).slice(-2);
-    return WMTS + '?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=' + bm.value +
-      '&STYLE=default&TILEMATRIXSET=' + bm.tms + '&TILEMATRIX=' + z +
-      '&TILECOL=' + c[1] + '&TILEROW=' + c[2] + '&FORMAT=' + bm.fmt;
+    return WMTS + '?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=' + layerId +
+      '&STYLE=default&TILEMATRIXSET=' + tms + '&TILEMATRIX=' + z +
+      '&TILECOL=' + c[1] + '&TILEROW=' + c[2] + '&FORMAT=' + fmt;
   };
 }
+function tileUrlFunction(bm){ return wmtsTileUrl(bm.value, bm.tms, bm.fmt); }
 
 function makeBaseSource(bm){
   return new ol.source.XYZ({
@@ -778,8 +841,9 @@ var map = new ol.Map({
 });
 
 /* basemap switcher as a control inside the map (top right) */
-var bgSel = document.createElement('select');
-bgSel.setAttribute('aria-label', 'Basemap');
+/* the basemap select, the built-in overlay toggles and the catalogue overlay
+   list live in the unified layer panel (#layerPanel, top right of the map) */
+var bgSel = document.getElementById('bgSel');
 BASEMAPS.forEach(function(bm, i){
   var opt = document.createElement('option');
   opt.value = bm.value;
@@ -787,34 +851,17 @@ BASEMAPS.forEach(function(bm, i){
   if(i === 0) opt.selected = true;
   bgSel.appendChild(opt);
 });
+var builtinBg = 'basemap';   /* last built-in basemap chosen in the select */
 bgSel.addEventListener('change', function(){
-  baseLayer.setSource(makeBaseSource(basemapByValue(bgSel.value)));
+  var v = bgSel.value;
+  if(v.indexOf('cat:') === 0) return;   /* a catalogue basemap is already applied */
+  builtinBg = v;
+  removeCatalogueBasemap();
+  baseLayer.setSource(makeBaseSource(basemapByValue(v)));
 });
-var bgWrap = document.createElement('div');
-bgWrap.className = 'ol-control ol-top ol-right ol-bgctl';
-bgWrap.title = 'Basemap and overlays';
-bgWrap.appendChild(bgSel);
-/* toggle for the address-numbers overlay (BD-Adresses) */
-var addrToggle = document.createElement('input');
-addrToggle.type = 'checkbox';
-addrToggle.id = 'addrToggle';
-addrToggle.setAttribute('aria-label', 'Show address numbers (BD-Adresses layer)');
-var ovlLabel = document.createElement('label');
-ovlLabel.className = 'ol-ovl';
-ovlLabel.appendChild(addrToggle);
-ovlLabel.appendChild(document.createTextNode('Adresses (n° rue)'));
-bgWrap.appendChild(ovlLabel);
-/* toggle for the communes overlay (borders + names, ACT/data.public.lu) */
-var comToggle = document.createElement('input');
-comToggle.type = 'checkbox';
-comToggle.id = 'comToggle';
-comToggle.setAttribute('aria-label', 'Show commune borders and names');
-var comLabel = document.createElement('label');
-comLabel.className = 'ol-ovl';
-comLabel.appendChild(comToggle);
-comLabel.appendChild(document.createTextNode('Communes (limites + noms)'));
-bgWrap.appendChild(comLabel);
-map.addControl(new ol.control.Control({element: bgWrap}));
+var addrToggle = document.getElementById('addrToggle');
+var comToggle = document.getElementById('comToggle');
+var catOvlList = document.getElementById('catOvlList');
 addrToggle.addEventListener('change', function(){
   addrLayer.setVisible(addrToggle.checked);
   setStatus(addrToggle.checked
@@ -842,6 +889,556 @@ comToggle.addEventListener('change', function(){
     }
   });
 });
+
+/* ----- layer catalogue: search the public geoportail.lu WMS + WMTS layer
+   catalogue (the same services that feed map.geoportail.lu) and add any layer
+   as basemap (replaces the current basemap) or as overlay (opacity slider +
+   remove button in the top-right map control). Added layers are remembered
+   for the session (sessionStorage). Both capabilities documents send
+   Access-Control-Allow-Origin: *, so they can be fetched and parsed here. ----- */
+var layerPanel = document.getElementById('layerPanel');
+var lpToggle = document.getElementById('lpToggle');
+var lpBody = document.getElementById('lpBody');
+var lqForm = document.getElementById('lf');
+var lqEl = document.getElementById('lq');
+var catStatus = document.getElementById('catStatus');
+var catList = document.getElementById('layerResults');
+
+var catalogue = null;      /* [{key,type,id,name,title,abstract,path,bbox,tms,fmt,maxZoom,legend,meta,nt,nn,np,na}] */
+var catalogueLoading = null;
+var catState = {};         /* key -> 'basemap' | 'overlay' */
+var catBasemap = null;     /* {key,title} while a catalogue layer is the basemap */
+var catOverlays = {};      /* key -> {entry, layer, row} */
+var CAT_RESULTS = 60;
+
+function setCatStatus(msg, isErr){
+  catStatus.textContent = msg;
+  catStatus.className = isErr ? 'hint err' : 'hint';
+}
+
+/* --- small XML helpers (localName based, so ows: prefixes don't matter) --- */
+function xmlKids(el, local){
+  var out = [];
+  if(!el) return out;
+  for(var i = 0; i < el.children.length; i++) if(el.children[i].localName === local) out.push(el.children[i]);
+  return out;
+}
+function xmlText(el, local){
+  var ks = xmlKids(el, local);
+  return ks.length ? (ks[0].textContent || '').trim() : '';
+}
+function xmlDeep(el, local){
+  if(!el || !el.getElementsByTagNameNS) return '';
+  var n = el.getElementsByTagNameNS('*', local)[0];
+  return n ? (n.textContent || '').trim() : '';
+}
+function xmlHref(el){ return el ? (el.getAttribute('xlink:href') || el.getAttribute('href') || '') : ''; }
+function normTxt(s){
+  return String(s == null ? '' : s).normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+}
+
+/* WMTS opendata capabilities: one entry per raster layer. Only the
+   WebMercator tile matrix sets (EPSG:3857) can be used with a plain XYZ
+   source in this map's view — layers linked only to the EPSG:2169 grid
+   (e.g. ortho_2019_luref) are skipped. */
+function parseWmtsCaps(text){
+  var doc = new DOMParser().parseFromString(text, 'text/xml');
+  if(doc.getElementsByTagName('parsererror').length) throw new Error('WMTS capabilities: invalid XML');
+  var contents = doc.getElementsByTagNameNS('*', 'Contents')[0];
+  if(!contents) throw new Error('WMTS capabilities: no Contents');
+  var sets = {};
+  xmlKids(contents, 'TileMatrixSet').forEach(function(ts){
+    var id = xmlText(ts, 'Identifier');
+    sets[id] = {
+      webmerc: /3857|900913/.test(xmlDeep(ts, 'SupportedCRS')),
+      maxZoom: xmlKids(ts, 'TileMatrix').length - 1
+    };
+  });
+  var out = [];
+  xmlKids(contents, 'Layer').forEach(function(L){
+    var id = xmlText(L, 'Identifier');
+    var tms = null, maxZoom = 19;
+    xmlKids(L, 'TileMatrixSetLink').forEach(function(link){
+      var t = xmlText(link, 'TileMatrixSet');
+      if(tms === null && sets[t] && sets[t].webmerc){ tms = t; maxZoom = sets[t].maxZoom; }
+    });
+    if(!id || tms === null) return;
+    var bbox = null;
+    var bb = xmlKids(L, 'WGS84BoundingBox')[0];
+    if(bb){
+      var lo = (xmlText(bb, 'LowerCorner') || '').split(/\s+/);
+      var hi = (xmlText(bb, 'UpperCorner') || '').split(/\s+/);
+      if(lo.length === 2 && hi.length === 2)
+        bbox = [parseFloat(lo[0]), parseFloat(lo[1]), parseFloat(hi[0]), parseFloat(hi[1])];
+    }
+    var fmts = xmlKids(L, 'Format').map(function(f){ return (f.textContent || '').trim(); });
+    out.push({key: 'WMTS:' + id, type: 'WMTS', id: id, name: id, title: xmlText(L, 'Title') || id,
+      abstract: xmlText(L, 'Abstract'), path: [], bbox: bbox,
+      tms: tms, fmt: fmts[0] || 'image/png', maxZoom: maxZoom, legend: '', meta: ''});
+  });
+  return out;
+}
+
+/* WMS public_map_layers capabilities: the full layer tree of the site
+   (root declares EPSG:3857, inherited by all children). Every named Layer
+   becomes one catalogue entry; the ancestor titles form its category path. */
+function parseWmsCaps(text){
+  var doc = new DOMParser().parseFromString(text, 'text/xml');
+  if(doc.getElementsByTagName('parsererror').length) throw new Error('WMS capabilities: invalid XML');
+  var cap = doc.getElementsByTagNameNS('*', 'Capability')[0];
+  var root = cap && xmlKids(cap, 'Layer')[0];
+  if(!root) throw new Error('WMS capabilities: no root Layer');
+  var out = [], seen = {};
+  function walk(node, path, ok3857){
+    var srsAll = xmlKids(node, 'SRS').map(function(s){ return s.textContent || ''; }).join(' ');
+    var ok = ok3857 || /EPSG:3857|EPSG:900913/.test(srsAll);
+    xmlKids(node, 'Layer').forEach(function(child){
+      var name = xmlText(child, 'Name');
+      var title = xmlText(child, 'Title') || name;
+      if(name && ok && !seen[name]){
+        seen[name] = true;
+        var bbox = null;
+        var llbb = xmlKids(child, 'LatLonBoundingBox')[0];
+        if(llbb) bbox = [parseFloat(llbb.getAttribute('minx')), parseFloat(llbb.getAttribute('miny')),
+                         parseFloat(llbb.getAttribute('maxx')), parseFloat(llbb.getAttribute('maxy'))];
+        var legend = '';
+        var styles = xmlKids(child, 'Style');
+        if(styles.length){
+          var leg = xmlKids(styles[0], 'LegendURL')[0];
+          if(leg) legend = xmlHref(xmlKids(leg, 'OnlineResource')[0]);
+        }
+        var mds = xmlKids(child, 'MetadataURL');
+        var meta = mds.length ? xmlHref(xmlKids(mds[0], 'OnlineResource')[0]) : '';
+        out.push({key: 'WMS:' + name, type: 'WMS', id: name, name: name, title: title,
+          abstract: xmlText(child, 'Abstract'), path: path.slice(1), bbox: bbox,
+          tms: '', fmt: 'image/png', maxZoom: 19, legend: legend, meta: meta});
+      }
+      walk(child, title ? path.concat(title) : path, ok);
+    });
+  }
+  walk(root, [], false);
+  return out;
+}
+
+function ensureCatalogue(){
+  if(catalogue) return Promise.resolve(catalogue);
+  if(catalogueLoading) return catalogueLoading;
+  setCatStatus('Loading the geoportail.lu layer catalogue (WMS + WMTS capabilities)…');
+  catalogueLoading = Promise.all([
+    fetch(WMTS_CAPS).then(function(r){ if(!r.ok) throw new Error('WMTS capabilities HTTP ' + r.status); return r.text(); }),
+    fetch(WMS_CAPS).then(function(r){ if(!r.ok) throw new Error('WMS capabilities HTTP ' + r.status); return r.text(); })
+  ]).then(function(texts){
+    var list = parseWmtsCaps(texts[0]).concat(parseWmsCaps(texts[1]));
+    list.forEach(function(e){
+      e.nt = normTxt(e.title);
+      e.nn = normTxt(e.name);
+      e.np = normTxt(e.path.join(' '));
+      e.na = normTxt(e.abstract);
+    });
+    list.sort(function(a, b){ return a.title.localeCompare(b.title); });
+    catalogue = list;
+    setCatStatus(catalogue.length + ' layers in the catalogue (WMS public_map_layers + WMTS opendata) — type to filter, add one as basemap or overlay.');
+    restoreLayers();
+    runCatalogueSearch();
+    return catalogue;
+  }).catch(function(e){
+    catalogueLoading = null;   /* allow a retry */
+    setCatStatus('Could not load the catalogue: ' + (e && e.message ? e.message : e) + ' — type again to retry.', true);
+    throw e;
+  });
+  return catalogueLoading;
+}
+
+/* diacritic-insensitive AND-token search over title / name / category /
+   abstract, weighted; empty query browses the first layers by title */
+function runCatalogueSearch(){
+  if(!catalogue) return;
+  var toks = normTxt(lqEl.value).trim().split(/\s+/).filter(Boolean);
+  var res;
+  if(!toks.length){
+    res = catalogue.slice(0, 40);
+  } else {
+    var scored = [];
+    catalogue.forEach(function(e){
+      var s = 0, ok = true;
+      for(var i = 0; i < toks.length; i++){
+        var t = toks[i];
+        if(e.nt.indexOf(t) >= 0) s += 4;
+        else if(e.nn.indexOf(t) >= 0) s += 3;
+        else if(e.np.indexOf(t) >= 0) s += 2;
+        else if(e.na.indexOf(t) >= 0) s += 1;
+        else { ok = false; break; }
+      }
+      if(ok) scored.push({e: e, s: s});
+    });
+    scored.sort(function(a, b){ return b.s - a.s || a.e.title.localeCompare(b.e.title); });
+    res = scored.slice(0, CAT_RESULTS).map(function(r){ return r.e; });
+  }
+  renderCatalogue(res, toks);
+}
+
+function renderCatalogue(list, toks){
+  catList.innerHTML = '';
+  if(!list.length){
+    setCatStatus('No catalogue layer matches “' + lqEl.value.trim() + '”.', true);
+    return;
+  }
+  setCatStatus(toks.length
+    ? list.length + ' match(es) for “' + lqEl.value.trim() + '” — add one as basemap or overlay.'
+    : list.length + ' layers (browse) — add one as basemap or overlay.');
+  list.forEach(function(e){
+    var st = catState[e.key];
+    var li = document.createElement('li');
+    li.setAttribute('data-key', e.key);
+    li.innerHTML =
+      '<span class="lbl"><b>' + esc(e.title) + '</b>' +
+      '<span class="meta">' +
+      '<span class="chip">' + e.type + '</span>' +
+      '<span class="chip">' + esc(e.type === 'WMS' ? 'layer ' + e.name : e.id) + '</span>' +
+      (e.path.length ? '<span class="chip" title="' + esc(e.path.join(' › ')) + '">' + esc(e.path[e.path.length - 1]) + '</span>' : '') +
+      (e.scaleTxt ? '<span class="chip scale" title="Server-side scale limit (probed)">' + esc(e.scaleTxt) + '</span>'
+                  : '<span class="chip scale" style="display:none" title="Server-side scale limit (probed)"></span>') +
+      '</span>' +
+      (e.abstract ? '<span class="abstr">' + esc(e.abstract.length > 170 ? e.abstract.slice(0, 170) + '…' : e.abstract) + '</span>' : '') +
+      '</span>';
+    var btns = document.createElement('div');
+    btns.className = 'catBtns';
+    ['basemap', 'overlay'].forEach(function(mode){
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'sm catMode' + (st === mode ? ' on' : '');
+      b.setAttribute('data-mode', mode);
+      b.textContent = st === mode ? 'remove ' + mode : 'as ' + mode;
+      b.addEventListener('click', function(){ toggleCatalogueLayer(e.key, mode); });
+      btns.appendChild(b);
+    });
+    li.appendChild(btns);
+    if(e.legend || e.meta || e.abstract){
+      var det = document.createElement('details');
+      var sum = document.createElement('summary');
+      sum.textContent = 'details';
+      det.appendChild(sum);
+      if(e.abstract) det.appendChild(document.createTextNode(e.abstract + ' '));
+      if(e.legend){
+        var img = document.createElement('img');
+        img.src = e.legend;
+        img.alt = 'legend of ' + e.title;
+        img.loading = 'lazy';
+        det.appendChild(img);
+      }
+      if(e.meta){
+        var a = document.createElement('a');
+        a.href = e.meta;
+        a.target = '_blank';
+        a.rel = 'noopener';
+        a.textContent = 'metadata (geocatalogue.geoportail.lu)';
+        det.appendChild(a);
+      }
+      li.appendChild(det);
+    }
+    catList.appendChild(li);
+  });
+}
+
+function catalogueEntry(key){
+  if(!catalogue) return null;
+  for(var i = 0; i < catalogue.length; i++) if(catalogue[i].key === key) return catalogue[i];
+  return null;
+}
+
+/* a catalogue layer becomes either the source of the basemap layer (WMTS via
+   KVP GetTile XYZ, WMS via TileWMS) or a new overlay tile layer on the map */
+function makeCatalogueSource(e, asBasemap){
+  var attr = 'Layer &copy; <a href="https://geoportail.lu" target="_blank" rel="noopener">geoportail.lu</a> — ACT, Grand-Duché de Luxembourg (' + e.type + ')';
+  if(e.type === 'WMTS'){
+    return new ol.source.XYZ({
+      tileUrlFunction: wmtsTileUrl(e.id, e.tms, e.fmt),
+      maxZoom: e.maxZoom,
+      attributions: attr
+    });
+  }
+  return new ol.source.TileWMS({
+    url: WMS_URL,
+    params: {LAYERS: e.id, VERSION: '1.1.1', FORMAT: 'image/png', STYLES: '', TRANSPARENT: asBasemap ? 'FALSE' : 'TRUE'},
+    projection: 'EPSG:3857',
+    serverType: 'mapserver',
+    crossOrigin: 'anonymous',
+    attributions: attr
+  });
+}
+
+/* ----- server-side scale limits of WMS layers -----
+   Some public_map_layers layers have a min/max scale in the MapServer config
+   that is NOT advertised in the capabilities: beyond it the server returns
+   blank tiles, so the layer visually disappears when zooming in (e.g. ZPIN
+   "à déclarer", WMS 805, stops around 1:50 000). We detect the range by
+   requesting the SAME ground bbox at increasing pixel sizes — identical
+   geometry, only the scale changes — then set min/maxResolution on the OL
+   layer (so it is hidden deliberately instead of showing blank tiles) and
+   show the range as a chip on the result row. */
+var SCALE_PROBE_WIDTHS = [256, 512, 1024, 2048, 4096];
+function probeHasContent(url){
+  return fetch(url)
+    .then(function(r){ if(!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); })
+    .then(function(b){
+      if(b.size < 500) return false;
+      return createImageBitmap(b).then(function(bmp){
+        try {
+          var c = document.createElement('canvas');
+          c.width = bmp.width; c.height = bmp.height;
+          var ctx = c.getContext('2d');
+          ctx.drawImage(bmp, 0, 0);
+          var d = ctx.getImageData(0, 0, c.width, c.height).data;
+          var n = 0;
+          for(var i = 3; i < d.length; i += 4){ if(d[i] > 0 && ++n > 20) break; }
+          return n > 20;
+        } finally { if(bmp.close) bmp.close(); }
+      });
+    })
+    .catch(function(){ return false; });
+}
+/* probe a ~5 km square around center3857 at several scales; resolves to
+   {minScale, maxScale} (only the limited sides) or null when no content was
+   found at any scale (e.g. no features near the probe point) */
+function detectScaleRange(e, center3857){
+  var half = 2500;
+  var minx = center3857[0] - half, miny = center3857[1] - half;
+  var maxx = center3857[0] + half, maxy = center3857[1] + half;
+  if(e.bbox){
+    var sw = ol.proj.fromLonLat([e.bbox[0], e.bbox[1]]);
+    var ne = ol.proj.fromLonLat([e.bbox[2], e.bbox[3]]);
+    if(maxx <= sw[0] || minx >= ne[0] || maxy <= sw[1] || miny >= ne[1]){
+      /* probe point outside the layer bbox: use the bbox center instead */
+      center3857 = [(sw[0] + ne[0]) / 2, (sw[1] + ne[1]) / 2];
+      minx = center3857[0] - half; miny = center3857[1] - half;
+      maxx = center3857[0] + half; maxy = center3857[1] + half;
+    }
+    minx = Math.max(minx, sw[0]); miny = Math.max(miny, sw[1]);
+    maxx = Math.min(maxx, ne[0]); maxy = Math.min(maxy, ne[1]);
+  }
+  var widthM = Math.max(maxx - minx, maxy - miny);
+  if(!(widthM > 0)) return Promise.resolve(null);
+  var bbox = [minx, miny, maxx, maxy].map(function(v){ return v.toFixed(2); }).join(',');
+  var results = [];
+  var chain = Promise.resolve();
+  SCALE_PROBE_WIDTHS.forEach(function(px){
+    chain = chain.then(function(){
+      var url = WMS_URL + '?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=' + encodeURIComponent(e.id) +
+        '&STYLES=&FORMAT=image/png&TRANSPARENT=TRUE&SRS=EPSG:3857&WIDTH=' + px + '&HEIGHT=' + px +
+        '&BBOX=' + bbox;
+      return probeHasContent(url).then(function(has){
+        results.push({scale: widthM / (px * 0.00028), has: has});
+      });
+    });
+  });
+  return chain.then(function(){
+    var withC = results.filter(function(r){ return r.has; });
+    if(!withC.length) return null;
+    var all = results.map(function(r){ return r.scale; });
+    var lo = Math.min.apply(null, all), hi = Math.max.apply(null, all);
+    var scales = withC.map(function(r){ return r.scale; });
+    var out = {};
+    var minS = Math.min.apply(null, scales), maxS = Math.max.apply(null, scales);
+    if(minS > lo * 1.05) out.minScale = minS;   /* blank when zoomed in past minS */
+    if(maxS < hi * 0.95) out.maxScale = maxS;   /* blank when zoomed out past maxS */
+    return (out.minScale || out.maxScale) ? out : null;
+  });
+}
+function fmtScaleNum(s){
+  return Math.round(s).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+}
+/* probe once per entry, apply the detected limits to the given OL layer and
+   update the chip of its result row */
+function detectAndApplyScale(e, layer){
+  if(e.type !== 'WMS' || e.scaleProbed) return;
+  e.scaleProbed = true;
+  var c = map.getView().getCenter();
+  detectScaleRange(e, c).then(function(r){
+    if(!r && e.bbox){
+      var cc = [(e.bbox[0] + e.bbox[2]) / 2, (e.bbox[1] + e.bbox[3]) / 2];
+      return detectScaleRange(e, ol.proj.fromLonLat(cc));
+    }
+    return r;
+  }).then(function(r){
+    if(!r) return;
+    e.scaleRange = r;
+    layer.setMinResolution(r.minScale ? r.minScale * 0.00028 : 0);
+    layer.setMaxResolution(r.maxScale ? r.maxScale * 0.00028 : Infinity);
+    var parts = [];
+    if(r.minScale) parts.push('scale ≥ 1:' + fmtScaleNum(r.minScale));
+    if(r.maxScale) parts.push('scale ≤ 1:' + fmtScaleNum(r.maxScale));
+    e.scaleTxt = parts.join(', ');
+    updateScaleChip(e);
+    setStatus('WMS layer “' + e.title + '”: the server draws it only at ' + e.scaleTxt +
+      ' (blank tiles outside) — zoom accordingly.');
+  }).catch(function(){});
+}
+function updateScaleChip(e){
+  if(!e.scaleTxt) return;
+  var li = catList.querySelector('li[data-key="' + e.key + '"]');
+  if(!li) return;
+  var chip = li.querySelector('.chip.scale');
+  if(chip){ chip.textContent = e.scaleTxt; chip.style.display = ''; }
+}
+
+function toggleCatalogueLayer(key, mode){
+  var e = catalogueEntry(key);
+  if(!e) return;
+  if(catState[key] === mode){ removeCatalogueLayer(key); return; }
+  if(catState[key]) removeCatalogueLayer(key);   /* a layer is either basemap or overlay */
+  if(mode === 'basemap') addCatalogueBasemap(e);
+  else addCatalogueOverlay(e, 1);
+  refreshCatalogueButtons();
+  persistLayers();
+}
+
+function addCatalogueBasemap(e){
+  if(catBasemap && catBasemap.key !== e.key) removeCatalogueBasemap();
+  baseLayer.setSource(makeCatalogueSource(e, true));
+  detectAndApplyScale(e, baseLayer);
+  catBasemap = {key: e.key, title: e.title};
+  catState[e.key] = 'basemap';
+  /* reflect the catalogue basemap in the basemap select */
+  var val = 'cat:' + e.key;
+  var opt = bgSel.querySelector('option[value="' + val + '"]');
+  if(!opt){
+    opt = document.createElement('option');
+    opt.value = val;
+    opt.textContent = 'catalogue: ' + (e.title.length > 34 ? e.title.slice(0, 34) + '…' : e.title);
+    bgSel.appendChild(opt);
+  }
+  bgSel.value = val;
+  setStatus('Basemap: catalogue layer “' + e.title + '” (' + e.type + ' ' + e.id + '). Pick a standard basemap in the top-right control to go back.');
+}
+
+function removeCatalogueBasemap(){
+  if(!catBasemap) return;
+  var key = catBasemap.key;
+  catBasemap = null;
+  delete catState[key];
+  var opt = bgSel.querySelector('option[value="cat:' + key + '"]');
+  if(opt) opt.remove();
+  bgSel.value = builtinBg;
+  baseLayer.setSource(makeBaseSource(basemapByValue(builtinBg)));
+  baseLayer.setMinResolution(0);
+  baseLayer.setMaxResolution(Infinity);
+}
+
+function addCatalogueOverlay(e, opacity){
+  if(catOverlays[e.key]) return;
+  var layer = new ol.layer.Tile({source: makeCatalogueSource(e, false), zIndex: 2, opacity: opacity == null ? 1 : opacity});
+  map.addLayer(layer);
+  detectAndApplyScale(e, layer);
+  /* row in the top-right map control: name + opacity slider + remove */
+  var row = document.createElement('div');
+  row.className = 'ovlRow';
+  var nm = document.createElement('span');
+  nm.className = 'ovlName';
+  nm.textContent = e.title;
+  nm.title = e.title + ' (' + e.type + ' ' + e.id + ')';
+  var sl = document.createElement('input');
+  sl.type = 'range';
+  sl.min = 0; sl.max = 100;
+  sl.value = Math.round(layer.getOpacity() * 100);
+  sl.title = 'Opacity';
+  sl.setAttribute('aria-label', 'Opacity of ' + e.title);
+  sl.addEventListener('input', function(){ layer.setOpacity(sl.value / 100); persistLayers(); });
+  var rm = document.createElement('button');
+  rm.type = 'button';
+  rm.textContent = '×';
+  rm.title = 'Remove overlay';
+  rm.addEventListener('click', function(){ removeCatalogueLayer(e.key); });
+  row.appendChild(nm); row.appendChild(sl); row.appendChild(rm);
+  catOvlList.appendChild(row);
+  catOverlays[e.key] = {entry: e, layer: layer, row: row};
+  catState[e.key] = 'overlay';
+  setStatus('Overlay added: “' + e.title + '” (' + e.type + ' ' + e.id + ') — opacity slider and remove button in the map control (top right).');
+}
+
+function removeCatalogueLayer(key){
+  var e = catalogueEntry(key);
+  if(catState[key] === 'basemap'){
+    removeCatalogueBasemap();
+    setStatus('Catalogue basemap “' + (e ? e.title : key) + '” removed — back to “' + basemapByValue(builtinBg).label + '”.');
+  } else if(catState[key] === 'overlay' && catOverlays[key]){
+    var o = catOverlays[key];
+    map.removeLayer(o.layer);
+    if(o.row.parentNode) o.row.parentNode.removeChild(o.row);
+    delete catOverlays[key];
+    delete catState[key];
+    setStatus('Overlay “' + (e ? e.title : key) + '” removed.');
+  } else {
+    delete catState[key];
+  }
+  refreshCatalogueButtons();
+  persistLayers();
+}
+
+/* sync the as-basemap / as-overlay buttons of the rendered result rows */
+function refreshCatalogueButtons(){
+  Array.prototype.forEach.call(catList.querySelectorAll('li'), function(li){
+    var st = catState[li.getAttribute('data-key')];
+    Array.prototype.forEach.call(li.querySelectorAll('.catMode'), function(btn){
+      var mode = btn.getAttribute('data-mode');
+      var on = st === mode;
+      btn.classList.toggle('on', on);
+      btn.textContent = on ? 'remove ' + mode : 'as ' + mode;
+    });
+  });
+}
+
+/* remember the added layers for the session and restore them once the
+   catalogue has loaded */
+function persistLayers(){
+  try {
+    var arr = Object.keys(catState).map(function(k){
+      return {key: k, mode: catState[k], opacity: catOverlays[k] ? catOverlays[k].layer.getOpacity() : 1};
+    });
+    if(arr.length) sessionStorage.setItem(LAYERS_KEY, JSON.stringify(arr));
+    else sessionStorage.removeItem(LAYERS_KEY);
+  } catch(e){}
+}
+function restoreLayers(){
+  if(!catalogue) return;
+  var raw = null;
+  try { raw = sessionStorage.getItem(LAYERS_KEY); } catch(e){}
+  if(!raw) return;
+  var arr;
+  try { arr = JSON.parse(raw); } catch(e){ return; }
+  if(!Array.isArray(arr)) return;
+  arr.forEach(function(it){
+    var e = catalogueEntry(it.key);
+    if(!e || catState[it.key]) return;
+    if(it.mode === 'basemap') addCatalogueBasemap(e);
+    else if(it.mode === 'overlay') addCatalogueOverlay(e, typeof it.opacity === 'number' ? it.opacity : 1);
+  });
+  refreshCatalogueButtons();
+}
+
+var catTimer = null;
+lqEl.addEventListener('input', function(){
+  clearTimeout(catTimer);
+  catTimer = setTimeout(function(){ ensureCatalogue().then(runCatalogueSearch).catch(function(){}); }, 300);
+});
+lqForm.addEventListener('submit', function(e){
+  e.preventDefault();
+  clearTimeout(catTimer);
+  ensureCatalogue().then(runCatalogueSearch).catch(function(){});
+});
+/* collapsible layer panel, open state remembered for the session */
+(function(){
+  var open = true;
+  try { if(sessionStorage.getItem(LP_OPEN_KEY) === '0') open = false; } catch(e){}
+  lpBody.hidden = !open;
+  lpToggle.textContent = open ? '–' : '+';
+})();
+lpToggle.addEventListener('click', function(){
+  lpBody.hidden = !lpBody.hidden;
+  lpToggle.textContent = lpBody.hidden ? '+' : '–';
+  try { sessionStorage.setItem(LP_OPEN_KEY, lpBody.hidden ? '0' : '1'); } catch(e){}
+  if(!lpBody.hidden && !catalogue) ensureCatalogue().catch(function(){});
+});
+if(!lpBody.hidden) ensureCatalogue().catch(function(e){ console.warn('layer catalogue not loaded yet:', e); });
 
 /* ----- plot pasted coordinates on the map ----- */
 function plotCoords(pc){
