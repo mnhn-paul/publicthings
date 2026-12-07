@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="LuxGeoRefer — full-text place search on the Luxembourg geoportail API: results are listed and all plotted at once on the geoportail basemap — filter by type, load more or all, hover to highlight, click to zoom and copy its coordinates in the selected reference system (WGS84, Gauss-Lux as full numbers in metres, or Web Mercator), save locations for the session (optional personal name) and download them as CSV with the nearest address and its distance in metres looked up automatically; right-click the map to copy, save or circle any point. Paste coordinates (WGS84 lat/lon or with N/E letters, Gauss-Lux E/N in metres) to plot them on the map, tick the Adresses overlay to show house numbers (BD-Adresses), tick the Communes overlay for the official commune borders with their names (ACT &ldquo;Limites administratives&rdquo; on data.public.lu) — every search result is also tagged with its commune — and click an empty spot of the map to reverse-geocode the point and get its address or nearest address (apiv3 geocode/reverse — the address is plotted as a point with a distance connector line when it lies in Luxembourg); one map-layers panel combines basemap selection, the address/commune overlays and a search of the public geoportail.lu WMS/WMTS layer catalogue whose layers can be shown as basemap or as overlay.">
+<meta name="description" content="LuxGeoRefer — full-text place search on the Luxembourg geoportail API: results are listed and all plotted at once on the geoportail basemap — filter by type, load more or all, hover to highlight, click to zoom and copy its coordinates in the selected reference system (WGS84, Gauss-Lux as full numbers in metres, or Web Mercator), save locations for the session (optional personal name) and download them as CSV with the nearest address and its distance in metres looked up automatically; right-click the map to copy, save or circle any point. Paste coordinates (WGS84 lat/lon or with N/E letters, Gauss-Lux E/N in metres) to plot them on the map, tick the Adresses overlay to show house numbers (BD-Adresses), tick the Communes overlay for the official commune borders with their names (ACT &ldquo;Limites administratives&rdquo; on data.public.lu) — every search result is also tagged with its commune — and optionally tick &ldquo;Nearest address on click&rdquo; in the Map layers panel to reverse-geocode every click on an empty spot of the map and get its address or nearest address (apiv3 geocode/reverse — the address is plotted as a point with a distance connector line when it lies in Luxembourg); one map-layers panel combines basemap selection, the address/commune overlays and a search of the public geoportail.lu WMS/WMTS layer catalogue whose layers can be shown as basemap or as overlay.">
 <title>LuxGeoRefer</title>
 <link rel="stylesheet" href="../assets/theme.css">
 <link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
@@ -131,8 +131,8 @@ button.sm.on{background:var(--ac);color:var(--on-ac);border-color:var(--ac)}
     <div>
       <h1>LuxGeoRefer</h1>
       <details class="sub" id="hdrInfo">
-      <summary>About this tool (place search, paste coordinates, reverse geocode on click, one map-layers panel with basemaps, overlays &amp; the geoportail.lu layer catalogue)</summary>
-      <p class="sub">Type a place name (e.g. &ldquo;Wangen&rdquo;): the geoportail full-text search returns its best proposals as a list, and every one of them is plotted on the geoportail basemap at once. Tick the type filters to hide kinds of results, use &ldquo;Load more&rdquo;/&ldquo;Load all&rdquo; for additional hits, hover a list entry to highlight its marker, and click one to zoom to it and copy its coordinates. Use the reference-system selector to copy WGS84, Gauss-Lux (EPSG:2169, shown as full numbers in metres &mdash; no decimal points) or Web Mercator (EPSG:3857) values &mdash; the result list, the selection bar, the right-click menu and the CSV export all follow the selected system. Right-click anywhere on the map to copy that point&rsquo;s coordinates or to draw an accuracy circle (the radius snaps to round values like 10/25/50/100/250/500 m and is added to the copied values). Save locations (results or right-clicked points) for this session, optionally under a personal name, and download them as CSV &mdash; the nearest address of each saved point and its distance in metres are looked up automatically and added as columns. You can also paste coordinates to plot them on the map &mdash; WGS84 as <code>49.8508013 6.0897494</code> (order auto-detected) or <code>49.8508013N, 6.0897494E</code>, and Gauss-Lux (EPSG:2169) as <code>80434 75312</code> (E N in metres) &mdash; one pair per line &mdash; and tick &ldquo;Adresses&rdquo; in the map control to overlay the house numbers of the BD-Adresses layer. Click on an empty spot of the map (or choose it in the right-click menu) to reverse-geocode that point and get its address or nearest address via the apiv3 <code>geocode/reverse</code> API. The found address is also plotted on the map as a labelled point, connected to the clicked point by a dashed line that shows the distance &mdash; only when the address lies in Luxembourg. Tick <b>Communes</b> in the map control to overlay the official borders of the ~100 communes with their names (ACT &ldquo;Limites administratives du Grand-Duch&eacute; de Luxembourg&rdquo; on data.public.lu, CC BY 4.0) &mdash; independently of the chosen basemap; each search result, pasted point and saved location is also tagged with the name of its commune (point-in-polygon against the same polygons). The <b>Map layers</b> panel (top right of the map) combines everything layer-related in one place: the basemap selector, the built-in <b>Adresses</b> and <b>Communes</b> overlay toggles, and a search box for the public WMS + WMTS layer catalogue of geoportail.lu &mdash; the same services that feed the site. Every catalogue hit can be added <b>as basemap</b> (it then appears as a &ldquo;catalogue: &hellip;&rdquo; entry in the basemap selector) or <b>as overlay</b> (listed in the panel with an opacity slider and a remove button). Some WMS layers have a server-side scale limit (not advertised in the capabilities &mdash; beyond it the server returns blank tiles and the layer seems to vanish when zooming, e.g. ZPIN &ldquo;&agrave; d&eacute;clarer&rdquo;); such limits are probed when a layer is added, shown as a scale chip on the result row, and applied to the layer. Added layers are remembered for the session.</p>
+      <summary>About this tool (place search, paste coordinates, optional reverse geocode on click for the nearest address, one map-layers panel with basemaps, overlays &amp; the geoportail.lu layer catalogue)</summary>
+      <p class="sub">Type a place name (e.g. &ldquo;Wangen&rdquo;): the geoportail full-text search returns its best proposals as a list, and every one of them is plotted on the geoportail basemap at once. Tick the type filters to hide kinds of results, use &ldquo;Load more&rdquo;/&ldquo;Load all&rdquo; for additional hits, hover a list entry to highlight its marker, and click one to zoom to it and copy its coordinates. Use the reference-system selector to copy WGS84, Gauss-Lux (EPSG:2169, shown as full numbers in metres &mdash; no decimal points) or Web Mercator (EPSG:3857) values &mdash; the result list, the selection bar, the right-click menu and the CSV export all follow the selected system. Right-click anywhere on the map to copy that point&rsquo;s coordinates or to draw an accuracy circle (the radius snaps to round values like 10/25/50/100/250/500 m and is added to the copied values). Save locations (results or right-clicked points) for this session, optionally under a personal name, and download them as CSV &mdash; the nearest address of each saved point and its distance in metres are looked up automatically and added as columns. You can also paste coordinates to plot them on the map &mdash; WGS84 as <code>49.8508013 6.0897494</code> (order auto-detected) or <code>49.8508013N, 6.0897494E</code>, and Gauss-Lux (EPSG:2169) as <code>80434 75312</code> (E N in metres) &mdash; one pair per line &mdash; and tick &ldquo;Adresses&rdquo; in the map control to overlay the house numbers of the BD-Adresses layer. Tick <b>Nearest address on click</b> in the Map layers panel and then click on an empty spot of the map to reverse-geocode that point (or choose &ldquo;Find address here&rdquo; in the right-click menu at any time) and get its address or nearest address via the apiv3 <code>geocode/reverse</code> API. The found address is also plotted on the map as a labelled point, connected to the clicked point by a dashed line that shows the distance &mdash; only when the address lies in Luxembourg. Tick <b>Communes</b> in the map control to overlay the official borders of the ~100 communes with their names (ACT &ldquo;Limites administratives du Grand-Duch&eacute; de Luxembourg&rdquo; on data.public.lu, CC BY 4.0) &mdash; independently of the chosen basemap; each search result, pasted point and saved location is also tagged with the name of its commune (point-in-polygon against the same polygons). The <b>Map layers</b> panel (top right of the map) combines everything layer-related in one place: the basemap selector, the built-in <b>Adresses</b> and <b>Communes</b> overlay toggles, and a search box for the public WMS + WMTS layer catalogue of geoportail.lu &mdash; the same services that feed the site. Every catalogue hit can be added <b>as basemap</b> (it then appears as a &ldquo;catalogue: &hellip;&rdquo; entry in the basemap selector) or <b>as overlay</b> (listed in the panel with an opacity slider and a remove button). Some WMS layers have a server-side scale limit (not advertised in the capabilities &mdash; beyond it the server returns blank tiles and the layer seems to vanish when zooming, e.g. ZPIN &ldquo;&agrave; d&eacute;clarer&rdquo;); such limits are probed when a layer is added, shown as a scale chip on the result row, and applied to the layer. Added layers are remembered for the session.</p>
       </details>
     </div>
   </header>
@@ -188,6 +188,10 @@ button.sm.on{background:var(--ac);color:var(--on-ac);border-color:var(--ac)}
             <div id="catOvlList"></div>
           </div>
           <div class="lpSec">
+            <span class="lpLbl">Map click</span>
+            <label class="ol-ovl"><input type="checkbox" id="revClickToggle" aria-label="Reverse-geocode every click on an empty spot of the map to show the nearest address"> Nearest address on click (reverse geocode)</label>
+          </div>
+          <div class="lpSec">
             <label class="lpLbl" for="lq">Layer catalogue (geoportail.lu)</label>
             <form id="lf"><input id="lq" type="search" placeholder='Search the catalogue, e.g. "ortho", "parcelle", "nature", "PAG"&hellip;' autocomplete="off" aria-label="Search the geoportail.lu layer catalogue"></form>
             <div id="catStatus" class="hint">Searches the public WMS + WMTS layer catalogue of geoportail.lu; add a hit as basemap or as overlay.</div>
@@ -231,6 +235,7 @@ var WMTS_CAPS = WMTS + '?SERVICE=WMTS&REQUEST=GetCapabilities';
 var WMS_CAPS = WMS_URL + '?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.1.1';
 var LAYERS_KEY = 'publicthings.luxgeorefer.layers.v1';
 var LP_OPEN_KEY = 'publicthings.luxgeorefer.layerPanelOpen';
+var REV_CLICK_KEY = 'publicthings.luxgeorefer.revClick.v1';
 var PAGE = 10;        /* results per fetch */
 var MAXLIMIT = 200;   /* the API caps limit at 200 */
 
@@ -888,6 +893,21 @@ comToggle.addEventListener('change', function(){
         ' — the basemap is unaffected; untick/re-tick to retry.', true);
     }
   });
+});
+
+/* optional "nearest address on click": off by default — only when ticked is
+   every click on an empty spot of the map reverse-geocoded. Remembered for
+   the session (sessionStorage), like the other panel prefs. */
+var revClickToggle = document.getElementById('revClickToggle');
+try { revClickToggle.checked = sessionStorage.getItem(REV_CLICK_KEY) === '1'; } catch(e){}
+revClickToggle.addEventListener('change', function(){
+  try {
+    if(revClickToggle.checked) sessionStorage.setItem(REV_CLICK_KEY, '1');
+    else sessionStorage.removeItem(REV_CLICK_KEY);
+  } catch(e){}
+  setStatus(revClickToggle.checked
+    ? 'Nearest address on click enabled — every click on an empty spot of the map is reverse-geocoded.'
+    : 'Nearest address on click disabled — right-click \u2192 \u201CFind address here\u201D still works for a one-off lookup.');
 });
 
 /* ----- layer catalogue: search the public geoportail.lu WMS + WMTS layer
@@ -2382,15 +2402,22 @@ map.on('click', function(e){
     setTimeout(function(){ setHl(i, false); }, 1500);
     return;
   }
-  /* clicked on an empty spot of the map: reverse-geocode the point to get
-     its address / nearest address, and mark the clicked point temporarily */
+  /* clicked on an empty spot of the map: mark the clicked point temporarily;
+     only when the optional "nearest address on click" toggle is on, also
+     reverse-geocode the point to get its address / nearest address */
   var coord = map.getEventCoordinate(e.originalEvent);
   var ll = ol.proj.toLonLat(coord);
   ctxSource.clear();
   ctxSource.addFeature(new ol.Feature({geometry: new ol.geom.Point(coord)}));
   if(ctxTimer) clearTimeout(ctxTimer);
   ctxTimer = setTimeout(clearCtxPoint, 12000);
-  reverseGeocode(ll);
+  if(revClickToggle.checked){
+    reverseGeocode(ll);
+  } else {
+    setStatus('Clicked ' + fmtCoord(ll, 'deg', null) +
+      ' \u2014 tick \u201CNearest address on click\u201D in the Map layers panel to reverse-geocode every click' +
+      ' (right-click \u2192 \u201CFind address here\u201D works anytime).');
+  }
 });
 
 map.on('pointermove', function(e){
