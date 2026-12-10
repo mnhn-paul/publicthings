@@ -1,407 +1,161 @@
+#!/usr/bin/env python3
+"""
+data.public_add_keywords.py – add/remove keywords (tags) on data.public.lu
+datasets from a CSV file. Thin command-line front-end over
+``datapublic_client.py`` (the same API client the GUI uses).
+
+CSV format (delimiter ``|``)::
+
+    ID|keyword
+    6a7498f01798b758f5884ce9|DWC-OCCURRENCE,OCCURRENCE
+    6a7498f01798b758f5884ce9|-OLD-TAG          <- prefix "-" removes the tag
+
+Usage::
+
+    python data.public_add_keywords.py FILE.csv [--api-key KEY] [--yes]
+
+The API key can also be given via the environment variable
+``DATAPUBLIC_API_KEY``. Without ``--yes`` the tool runs in dry-run mode: it
+validates everything against the API (dataset exists, tag suggestions from
+GET /tags/suggest/, …) and prints the planned changes without writing.
+
+Writes use PUT /datasets/{id}/ with the merged tag list (existing tags are
+kept; duplicates are detected case-insensitively).
+"""
+
+import argparse
 import csv
-import requests
-import json
-import time
-
-# ============================================================
-# Configuration
-# ============================================================
-
-API_ENDPOINT = "https://data.public.lu/api/1/"
-
-# Put your API key here
-API_KEY = "YOU_API_KEY_HERE"  # Replace with your actual API key
-
-# Windows path to your CSV file
-# csv format:
-# ID|keyword
-# 6a7498f01798b758f5884ce9|DWC-OCCURRENCE,OCCURRENCE
-CSV_FILE = r"YOU_FILE_PATH_HERE"
-
-
-# ============================================================
-# Headers
-# ============================================================
-
-headers = {
-    "X-API-KEY": API_KEY,
-    "Content-Type": "application/json",
-    "Accept": "application/json",
-}
-
-
-# ============================================================
-# Check API authentication
-# ============================================================
-
-print("Checking API authentication...")
-
-try:
-    response = requests.get(
-        f"{API_ENDPOINT}me/",
-        headers=headers,
-        timeout=30,
-    )
-
-    print(f"Authentication status: {response.status_code}")
-
-    if response.status_code != 200:
-        print("Authentication failed.")
-        print("Response:")
-        print(response.text)
-        raise SystemExit(1)
-
-    print("Authentication successful.\n")
-
-except requests.RequestException as e:
-    print(f"Could not connect to the API: {e}")
-    raise SystemExit(1)
-
-
-# ============================================================
-# Read CSV file
-# ============================================================
-
-print(f"Reading CSV file:\n{CSV_FILE}\n")
-
-try:
-    with open(
-        CSV_FILE,
-        mode="r",
-        encoding="utf-8-sig",
-        newline=""
-    ) as csv_file:
-
-        reader = csv.DictReader(
-            csv_file,
-            delimiter="|"
-        )
-
-        # Check required columns
-        if not reader.fieldnames:
-            print("ERROR: CSV file is empty.")
-            raise SystemExit(1)
-
-        required_columns = {"ID", "keyword"}
-
-        if not required_columns.issubset(set(reader.fieldnames)):
-            print("ERROR: CSV must contain these columns:")
-            print("ID|keyword")
-            print(f"Found columns: {reader.fieldnames}")
-            raise SystemExit(1)
-
-        rows = list(reader)
-
-except FileNotFoundError:
-    print("ERROR: CSV file not found.")
-    print(f"Check this path:\n{CSV_FILE}")
-    raise SystemExit(1)
-
-except OSError as e:
-    print(f"ERROR reading CSV file: {e}")
-    raise SystemExit(1)
-
-
-print(f"Found {len(rows)} dataset(s) in CSV.\n")
-
-
-# ============================================================
-# Process each dataset
-# ============================================================
-
-successful = 0
-failed = 0
-unchanged = 0
-
-for row_number, row in enumerate(rows, start=2):
-
-    dataset_id = row["ID"].strip()
-    keyword_string = row["keyword"].strip()
-
-    # --------------------------------------------------------
-    # Validate row
-    # --------------------------------------------------------
-
-    if not dataset_id:
-        print(f"Row {row_number}: ERROR - missing dataset ID.")
-        failed += 1
-        continue
-
-    if not keyword_string:
-        print(
-            f"Row {row_number}: ERROR - "
-            f"no keywords specified for {dataset_id}."
-        )
-        failed += 1
-        continue
-
-
-    # --------------------------------------------------------
-    # Convert CSV keywords into a list
-    # --------------------------------------------------------
-
-    new_keywords = [
-        keyword.strip()
-        for keyword in keyword_string.split(",")
-        if keyword.strip()
-    ]
-
-    print("=" * 70)
-    print(f"Dataset: {dataset_id}")
-    print(f"New keywords from CSV: {new_keywords}")
-    print("=" * 70)
-
-
-    dataset_url = f"{API_ENDPOINT}datasets/{dataset_id}/"
-
-
-    # --------------------------------------------------------
-    # Retrieve existing dataset
-    # --------------------------------------------------------
-
-    try:
-        response = requests.get(
-            dataset_url,
-            headers=headers,
-            timeout=30,
-        )
-
-    except requests.RequestException as e:
-        print(f"ERROR retrieving dataset: {e}")
-        failed += 1
-        continue
-
-
-    if response.status_code != 200:
-        print(
-            f"ERROR retrieving dataset. "
-            f"Status code: {response.status_code}"
-        )
-        print(f"Response: {response.text}")
-        failed += 1
-        continue
-
-
-    # --------------------------------------------------------
-    # Parse dataset JSON
-    # --------------------------------------------------------
-
-    try:
-        dataset = response.json()
-
-    except ValueError:
-        print("ERROR: API returned invalid JSON.")
-        print(response.text)
-        failed += 1
-        continue
-
-
-    # --------------------------------------------------------
-    # Get existing tags
-    # --------------------------------------------------------
-
-    existing_tags = dataset.get("tags", [])
-
-    print("\nExisting tags:")
-    print(
-        json.dumps(
-            existing_tags,
-            indent=2,
-            ensure_ascii=False
-        )
-    )
-
-
-    # --------------------------------------------------------
-    # Make sure existing tags are strings
-    # --------------------------------------------------------
-
-    cleaned_existing_tags = []
-
-    for tag in existing_tags:
-
-        # If uData returns tags as strings
-        if isinstance(tag, str):
-            cleaned_existing_tags.append(tag)
-
-        # If uData returns tag objects
-        elif isinstance(tag, dict):
-
-            # Try common tag representations
-            tag_name = (
-                tag.get("name")
-                or tag.get("label")
-                or tag.get("id")
-            )
-
-            if tag_name:
-                cleaned_existing_tags.append(str(tag_name))
-
-
-    # --------------------------------------------------------
-    # Compare existing and new tags
-    # --------------------------------------------------------
-
-    # Used for case-insensitive duplicate detection
-    existing_lower = {
-        tag.strip().casefold()
-        for tag in cleaned_existing_tags
-    }
-
-    tags_to_add = []
-
-    for keyword in new_keywords:
-
-        keyword_clean = keyword.strip()
-
-        if not keyword_clean:
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from datapublic_client import (  # noqa: E402
+    ApiError,
+    DataPublicClient,
+    clean,
+    merge_tags,
+    normalise_tags,
+    parse_keywords,
+)
+
+
+def read_csv(path):
+    """Read the ID|keyword CSV; returns [(dataset_id, [keywords...])]."""
+    with open(path, encoding="utf-8-sig", newline="") as fh:
+        reader = csv.DictReader(fh, delimiter="|")
+        if not reader.fieldnames or not {"ID", "keyword"} <= {
+                (h or "").strip() for h in reader.fieldnames}:
+            raise SystemExit("ERROR: the CSV needs the header:  ID|keyword")
+        rows = []
+        for row in reader:
+            ds_id = clean(row.get("ID"))
+            if ds_id:
+                rows.append((ds_id, parse_keywords(row.get("keyword") or "")))
+    return rows
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Add/remove keywords (tags) on data.public.lu datasets.")
+    parser.add_argument("csv", help="CSV file with columns: ID|keyword "
+                                    "(prefix a keyword with - to remove it)")
+    parser.add_argument("--api-key", default=os.environ.get("DATAPUBLIC_API_KEY", ""),
+                        help="data.public.lu API key (or env DATAPUBLIC_API_KEY)")
+    parser.add_argument("--yes", action="store_true",
+                        help="actually write the changes (default: dry run)")
+    args = parser.parse_args()
+
+    if not args.api_key:
+        print("NOTE: no API key given – only the dry-run validation works; "
+              "writes need --api-key or DATAPUBLIC_API_KEY.")
+    if not args.yes:
+        print("DRY RUN – no changes will be written (use --yes to apply).\n")
+
+    rows = read_csv(args.csv)
+    if not rows:
+        raise SystemExit("ERROR: the CSV contains no data rows.")
+    print(f"Read {len(rows)} row(s) from {args.csv}\n")
+
+    client = DataPublicClient(api_key=args.api_key)
+
+    if args.api_key:
+        try:
+            me = client.me()
+            name = f"{me.get('first_name', '')} {me.get('last_name', '')}".strip()
+            print(f"Authenticated as {name or me.get('slug', '?')}.\n")
+        except ApiError as exc:
+            raise SystemExit(f"ERROR: API key rejected ({exc.status}): {exc.body[:200]}")
+
+    cache = {}  # dataset id -> tag list
+    plan = []   # (ds_id, adds, rems)
+    failed = 0
+    for row_number, (ds_id, keywords) in enumerate(rows, start=2):
+        adds = [k for k in keywords if not k.startswith("-")]
+        rems = [k[1:].strip() for k in keywords
+                if k.startswith("-") and k[1:].strip()]
+        if not adds and not rems:
+            print(f"Row {row_number}: {ds_id} – no keywords, skipped.")
             continue
+        if ds_id not in cache:
+            try:
+                cache[ds_id] = normalise_tags(client.get_dataset(ds_id).get("tags"))
+            except ApiError as exc:
+                print(f"Row {row_number}: ERROR – cannot fetch dataset {ds_id} "
+                      f"(HTTP {exc.status}).")
+                failed += 1
+                continue
+        current = cache[ds_id]
+        _, actually_added = merge_tags(current, adds)
+        rem_keys = {t.casefold() for t in rems}
+        actually_removed = [t for t in current if t.casefold() in rem_keys]
+        # soft validation: is the tag known on the platform?
+        for kw in actually_added:
+            try:
+                known = [s.get("text", "").casefold() for s in client.suggest_tags(kw)]
+            except ApiError:
+                known = []
+            if known and kw.casefold() not in known:
+                print(f"  note: '{kw}' is not a known tag on the platform "
+                      f"(similar: {', '.join(known[:3])})")
+        if not actually_added and not actually_removed:
+            print(f"Row {row_number}: {ds_id} – nothing to change.")
+            continue
+        plan.append((ds_id, actually_added, actually_removed))
+        print(f"Row {row_number}: {ds_id}  +{actually_added}  -{actually_removed}")
 
-        if keyword_clean.casefold() not in existing_lower:
+    print("\n" + "=" * 70)
+    print(f"Planned changes on {len(plan)} dataset(s), {failed} fetch error(s).")
+    print("=" * 70)
 
-            tags_to_add.append(keyword_clean)
+    if not args.yes:
+        print("Dry run finished – nothing was written. Re-run with --yes to apply.")
+        return
 
-            # Add to set immediately so duplicates
-            # within the CSV are also avoided
-            existing_lower.add(keyword_clean.casefold())
+    ok = unchanged = failed = 0
+    for ds_id, adds, rems in plan:
+        try:
+            added, removed, new_tags = client.update_tags(
+                ds_id, add=adds, remove=rems, session_tags=cache.get(ds_id))
+            cache[ds_id] = new_tags
+            if added or removed:
+                ok += 1
+                print(f"OK {ds_id}: added {added}, removed {removed}")
+            else:
+                unchanged += 1
+                print(f"UNCHANGED {ds_id}")
+        except ApiError as exc:
+            failed += 1
+            print(f"FAILED {ds_id}: HTTP {exc.status} {exc.body[:200]}")
 
-
-    # --------------------------------------------------------
-    # Show what will happen
-    # --------------------------------------------------------
-
-    print("\nTags to add:")
-
-    if tags_to_add:
-        print(
-            json.dumps(
-                tags_to_add,
-                indent=2,
-                ensure_ascii=False
-            )
-        )
-    else:
-        print("No new tags. Dataset already contains all keywords.")
-
-
-    # --------------------------------------------------------
-    # Nothing to update?
-    # --------------------------------------------------------
-
-    if not tags_to_add:
-
-        print(
-            f"\nNo update required for dataset {dataset_id}."
-        )
-
-        unchanged += 1
-
-        # Move to next dataset
-        continue
-
-
-    # --------------------------------------------------------
-    # Create combined tag list
-    # --------------------------------------------------------
-
-    combined_tags = (
-        cleaned_existing_tags +
-        tags_to_add
-    )
-
-
-    print("\nFinal tag list:")
-    print(
-        json.dumps(
-            combined_tags,
-            indent=2,
-            ensure_ascii=False
-        )
-    )
+    print("\n" + "=" * 70)
+    print(f"SUMMARY – rows: {len(rows)}, updated: {ok}, unchanged: {unchanged}, "
+          f"failed: {failed}")
+    print("=" * 70)
+    if failed:
+        sys.exit(1)
 
 
-    # --------------------------------------------------------
-    # Prepare update payload
-    # --------------------------------------------------------
-
-    payload = {
-        "tags": combined_tags
-    }
-
-
-    # --------------------------------------------------------
-    # Update dataset
-    # --------------------------------------------------------
-
-    print("\nUpdating dataset...")
-
-    try:
-
-        update_response = requests.put(
-            dataset_url,
-            headers=headers,
-            json=payload,
-            timeout=30,
-        )
-
-    except requests.RequestException as e:
-
-        print(f"ERROR updating dataset: {e}")
-        failed += 1
-        continue
-
-
-    # --------------------------------------------------------
-    # Process update response
-    # --------------------------------------------------------
-
-    if update_response.status_code in (200, 201):
-
-        print(
-            f"SUCCESS: Dataset {dataset_id} "
-            f"updated successfully."
-        )
-
-        successful += 1
-
-    else:
-
-        print(
-            f"FAILED: Dataset {dataset_id}"
-        )
-
-        print(
-            f"Status code: "
-            f"{update_response.status_code}"
-        )
-
-        print(
-            f"Response: "
-            f"{update_response.text}"
-        )
-
-        failed += 1
-
-
-    # --------------------------------------------------------
-    # Small delay between datasets
-    # --------------------------------------------------------
-
-    time.sleep(0.5)
-
-
-# ============================================================
-# Summary
-# ============================================================
-
-print("\n")
-print("=" * 70)
-print("UPDATE SUMMARY")
-print("=" * 70)
-
-print(f"Datasets in CSV:    {len(rows)}")
-print(f"Successfully updated: {successful}")
-print(f"Already complete:     {unchanged}")
-print(f"Failed:               {failed}")
-
-print("=" * 70)
+if __name__ == "__main__":
+    main()

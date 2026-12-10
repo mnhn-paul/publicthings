@@ -1,3 +1,7 @@
+# NOTE: superseded by ../../app/dataPublic_keyword_upload_ManagerGUI.py, the unified tool
+# (keywords + dataset metadata + file upload + dataset creation, all validated
+# against the data.public.lu API via ../../app/datapublic_client.py). Kept for reference.
+
 import os
 import requests
 import tkinter as tk

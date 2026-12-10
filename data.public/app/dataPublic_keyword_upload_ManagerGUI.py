@@ -1,73 +1,107 @@
 #!/usr/bin/env python3
 """
-data.public.lu Keyword Manager
-==============================
+data.public.lu Manager – unified tool
+=====================================
 
-A Tkinter GUI to list the datasets of a data.public.lu organisation (or single
-datasets by ID) and ADD / REMOVE keywords (tags) on one or many of them.
+One Tkinter application for working with datasets on data.public.lu
+(the Luxembourg open-data portal, a uData instance). All API access goes
+through ``datapublic_client.py``, which also fetches the platform's own
+vocabularies (licenses, frequencies, resource types, allowed extensions,
+tag / zone / format suggestions) so that everything you enter is validated
+against what the API actually accepts.
 
-How it works
-------------
-1. Enter your API key, load the organisation's datasets (or add one by ID).
-2. Tick the check boxes of the datasets you want to change (Shift-click ticks a
-   range, the header box ticks all shown rows, Space ticks highlighted rows).
-3. The right panel shows the tags of the ticked datasets as bubbles:
+Tabs
+----
+1. Keyword editor – list the datasets of an organisation (or add single
+   datasets by ID / slug / URL), tick the ones to change, and ADD / REMOVE
+   tags (keywords). Tag input is autocompleted from GET /tags/suggest/.
+   The right panel shows tags as bubbles:
      grey   = existing tag        (click: stage its REMOVAL)
      red    = will be REMOVED     (click: undo)
      green  = will be ADDED       (click: undo)
      blue   = keyword you typed   (click ×: drop it)
-   Type keywords, press Enter or comma to turn them into bubbles, then press
-   "+ Add to ticked" (green) or "− Remove from ticked" (red).
-4. Nothing is sent until you press "Upload staged changes". On upload each
-   dataset is re-fetched, removals are applied, additions are merged without
-   duplicates (case-insensitive) and the tag list is written back with PUT.
+   Nothing is sent until "Upload staged changes"; on upload each dataset is
+   re-fetched and the merged tag list is written back with PUT.
+   CSV import supported (ID|keyword – prefix a keyword with "-" to remove).
 
-File uploader tab (second tab): add files or links to existing datasets.
-  * Pick one or more datasets from the loaded list, fill in path / type /
-    format / title / description and add the entry to the upload queue.
-  * Or import a CSV / Excel table (columns: dataset_id, operation_type
-    [file_upload | add_link], file_path, url, type, format, title,
-    description) - file names are resolved against the "Data folder".
-  * Review / edit the queue, then "Upload queue" sends everything (chunked
-    upload, 10 MB parts) and writes an output_report_<timestamp>.csv.
+2. Dataset metadata – edit title, acronym, description, license, update
+   frequency, spatial coverage (zones autocompleted from
+   GET /spatial/zones/suggest/), temporal coverage, contact point and
+   visibility of the ticked datasets. License / frequency dropdowns are
+   filled from GET /datasets/licenses/ and /datasets/frequencies/; changes
+   are validated client-side before PUT /datasets/{id}/.
+
+3. File uploader – add files or links to existing datasets. Resource types
+   come from GET /datasets/resource_types/, file extensions are checked
+   against GET /datasets/extensions/, formats against
+   GET /datasets/suggest/formats/. Uploads are chunked (10 MB parts) via
+   POST /datasets/{id}/upload/. Queue can be filled from the form or
+   imported from a CSV / Excel table (columns: dataset_id, operation_type
+   [file_upload | add_link], file_path, url, type, format, title,
+   description); file names are resolved against the "Data folder".
+   An output_report_<timestamp>.csv is written after each run.
+
+4. New dataset – create datasets (form or Excel/CSV import with columns
+   dataset_title, dataset_description, license, tags, …). License and
+   frequency are chosen from the API vocabularies and validated before
+   POST /datasets/.
 
 Extras: dark / light theme, adjustable text size (A− / A+, Ctrl +/−/0),
-"Remove from list" (local only!), CSV import (ID|keyword, prefix a keyword
-with "-" to remove it). Theme, text size and organisation ID are remembered in
-~/.datapublic_keyword_manager.json – the API key is never stored.
+"Remove from list" (local only!). Theme, text size, organisation ID and
+data folder are remembered in ~/.datapublic_keyword_manager.json – the API
+key is never stored.
 
-Requirements: Python 3.8+, `pip install requests` (tkinter ships with Python;
-on Debian/Ubuntu: `sudo apt install python3-tk`).
+Requirements: Python 3.8+, `pip install requests` (tkinter ships with
+Python; on Debian/Ubuntu: `sudo apt install python3-tk`). Excel import
+additionally needs `pip install pandas openpyxl`.
 """
 
 import csv
-import io
 import json
 import logging
 import math
 import os
 import queue
 import re
+import sys
 import threading
 import time
 import webbrowser
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
-from uuid import uuid4
 from tkinter import filedialog, messagebox, ttk
 from tkinter import font as tkfont
 import tkinter as tk
 
-import requests
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-API_ENDPOINT = "https://data.public.lu/api/1/"
+from datapublic_client import (  # noqa: E402
+    ApiError,
+    DataPublicClient,
+    SUPPORTED_FORMATS,
+    CHUNK_SIZE,
+    clean,
+    count_resources,
+    extract_dataset_ref,
+    human_size,
+    merge_tags,
+    normalise_resource_type,
+    normalise_tags,
+    parse_keywords,
+    read_input_table,
+    resolve_table_path,
+)
+
 DEFAULT_ORG_ID = "57b5a8f16cd58279b1e2a86b"  # same organisation as the dashboard
-PAGE_SIZE = 100
-TIMEOUT = 30
 CONFIG_PATH = Path.home() / ".datapublic_keyword_manager.json"
 CHECK_ON, CHECK_OFF = "☑", "☐"
 MINUS = "−"
+
+# Granularity values commonly used on data.public.lu (free text field on the
+# API; when a zone is picked its level is used automatically).
+COMMON_GRANULARITIES = ["country", "grande-region", "region", "canton",
+                        "commune", "lu:commune", "address", "poi", "other"]
 
 PALETTES = {
     "light": {
@@ -100,46 +134,6 @@ PALETTES = {
 # ----------------------------------------------------------------------------
 # Helpers
 # ----------------------------------------------------------------------------
-def normalise_tags(raw_tags):
-    """uData may return tags as strings or as objects; always return strings."""
-    tags = []
-    for tag in raw_tags or []:
-        if isinstance(tag, str):
-            tags.append(tag)
-        elif isinstance(tag, dict):
-            name = tag.get("name") or tag.get("label") or tag.get("id")
-            if name:
-                tags.append(str(name))
-    return tags
-
-
-def parse_keywords(text):
-    """Split 'a, b; c' into ['a', 'b', 'c'] (empty entries dropped)."""
-    return [k.strip() for k in re.split(r"[,;\n]", text) if k.strip()]
-
-
-def merge_tags(existing, additions):
-    """Return (combined, actually_added); case-insensitive duplicate check."""
-    seen = {t.strip().casefold() for t in existing}
-    added = []
-    for kw in additions:
-        key = kw.strip().casefold()
-        if key and key not in seen:
-            seen.add(key)
-            added.append(kw.strip())
-    return list(existing) + added, added
-
-
-def extract_dataset_ref(text):
-    """Accept an ID, a slug or a full data.public.lu dataset URL."""
-    text = text.strip().rstrip("/")
-    if not text:
-        return ""
-    if text.startswith("http"):
-        text = text.split("?")[0].split("#")[0].rstrip("/")
-        text = text.split("/")[-1]
-    return text
-
 
 def shade(hex_color, factor):
     """factor > 1 lightens, factor < 1 darkens."""
@@ -161,328 +155,9 @@ def load_config():
 
 
 # ----------------------------------------------------------------------------
-# File uploader: constants, helpers and upload engine
-# (ported from the standalone data_public_fileUploader_GUI.py)
-# ----------------------------------------------------------------------------
-SUPPORTED_TYPES = {
-    "main": "Fichier principal",
-    "documentation": "Documentation",
-    "update": "Mise à jour",
-    "api": "API",
-    "code": "Dépôt de code",
-    "other": "Autre",
-}
-
-SUPPORTED_FORMATS = {
-    "CSV": "text/csv",
-    "JSON": "application/json",
-    "GEOJSON": "application/geo+json",
-    "JPG": "image/jpeg",
-    "PNG": "image/png",
-    "HTML": "text/html",
-    "ZIP": "application/zip",
-    "OTHER": "application/octet-stream",
-    "URL": "url",
-}
-
-EXT_TO_FORMAT = {
-    ".csv": "CSV", ".json": "JSON", ".geojson": "GEOJSON", ".jpg": "JPG",
-    ".jpeg": "JPG", ".png": "PNG", ".html": "HTML", ".htm": "HTML", ".zip": "ZIP",
-}
-TYPE_DISPLAY = [f"{k} ({v})" for k, v in SUPPORTED_TYPES.items()]
-REQUIRED_COLUMNS = ["dataset_id", "operation_type"]
-TABLE_COLUMNS = ["dataset_id", "operation_type", "file_path", "url",
-                 "type", "format", "title", "description"]
-CHUNK_SIZE = 10 * 1024 * 1024  # 10 MB
-STATUS_TEXT = {"queued": "queued", "invalid": "⚠ invalid", "uploading": "⟳ uploading",
-               "done": "✔ done", "error": "✖ error"}
-
-
-def clean(value):
-    """Convert table values (CSV / Excel / pandas) into clean strings."""
-    if value is None:
-        return ""
-    if isinstance(value, float) and value != value:  # NaN
-        return ""
-    return str(value).strip()
-
-
-def human_size(n):
-    size = float(n)
-    for unit in ("B", "KB", "MB", "GB"):
-        if size < 1024 or unit == "GB":
-            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
-        size /= 1024
-
-
-def count_resources(ds):
-    """Number of files of a dataset, if the API response tells us."""
-    res = ds.get("resources")
-    if isinstance(res, list):
-        return len(res)
-    if isinstance(res, dict) and isinstance(res.get("total"), int):
-        return res["total"]
-    return ""
-
-
-def convert_type(value):
-    value = clean(value).lower()
-    if value.endswith(".0") and value[:-2].isdigit():  # Excel numbers
-        value = value[:-2]
-    if value in SUPPORTED_TYPES:
-        return value
-    numeric = {"0": "main", "1": "documentation", "2": "update",
-               "3": "api", "4": "code", "5": "other"}
-    french = {"fichier principal": "main", "documentation": "documentation",
-              "mise à jour": "update", "mise a jour": "update", "api": "api",
-              "dépôt de code": "code", "depot de code": "code", "autre": "other"}
-    if value in numeric:
-        return numeric[value]
-    if value in french:
-        return french[value]
-    raise ValueError(f"Invalid type '{value}'")
-
-
-def resolve_table_path(file_name, data_folder):
-    """File names from an input table are looked up in the Data folder
-    (only the file name is used, as in the original tool). An absolute path
-    that exists is used as it is."""
-    file_name = clean(file_name)
-    if not file_name:
-        return ""
-    candidate = Path(file_name)
-    if candidate.is_absolute() and candidate.is_file():
-        return str(candidate)
-    if data_folder:
-        return os.path.join(os.path.abspath(data_folder), os.path.basename(file_name))
-    return file_name
-
-
-def validate_op(item):
-    """Return an error message, or '' if the queue item is valid."""
-    if not clean(item.get("dataset_id")):
-        return "dataset_id is missing"
-    op = clean(item.get("operation"))
-    if op == "file_upload":
-        path = clean(item.get("file_path"))
-        if not path:
-            return "file_path is missing"
-        fp = Path(path)
-        if not fp.exists():
-            return f"File not found: {fp}"
-        if not fp.is_file():
-            return f"Not a file: {fp}"
-        try:
-            convert_type(item.get("type"))
-        except ValueError as exc:
-            return str(exc)
-        fmt = clean(item.get("format")).upper()
-        if fmt not in SUPPORTED_FORMATS:
-            return (f"Unsupported format '{fmt}' (allowed: "
-                    f"{', '.join(SUPPORTED_FORMATS)})")
-    elif op == "add_link":
-        if not clean(item.get("url")).startswith(("http://", "https://")):
-            return "URL is missing or invalid (must start with http:// or https://)"
-    else:
-        return f"Invalid operation_type '{op}' (use file_upload or add_link)"
-    return ""
-
-
-def read_input_table(path):
-    """Read a CSV / XLSX / XLS table and return a list of {column: text}."""
-    p = Path(path)
-    if not p.exists():
-        raise FileNotFoundError(f"Input file not found: {p}")
-    ext = p.suffix.lower()
-    if ext == ".csv":
-        text = p.read_text(encoding="utf-8-sig")
-        try:
-            dialect = csv.Sniffer().sniff(text[:4096], delimiters=",;|\t")
-        except csv.Error:
-            dialect = csv.excel
-        reader = csv.DictReader(io.StringIO(text), dialect=dialect)
-        headers = [(h or "").strip() for h in (reader.fieldnames or [])]
-        rows = [{(k or "").strip(): clean(v) for k, v in r.items()
-                 if k is not None and not isinstance(v, list)} for r in reader]
-    elif ext in (".xlsx", ".xls"):
-        try:
-            import pandas as pd
-        except ImportError as exc:
-            raise RuntimeError("Reading Excel files needs pandas and openpyxl:\n"
-                               "    pip install pandas openpyxl") from exc
-        engine = "openpyxl" if ext == ".xlsx" else "xlrd"
-        df = pd.read_excel(p, engine=engine, keep_default_na=False)
-        df.columns = [str(c).strip() for c in df.columns]
-        headers = list(df.columns)
-        rows = [{c: clean(v) for c, v in rec.items()} for rec in df.to_dict("records")]
-    else:
-        raise ValueError("Unsupported input file type.\n\n"
-                         "Please select a CSV, XLSX, or XLS file.")
-    missing = [c for c in REQUIRED_COLUMNS if c not in headers]
-    if missing:
-        raise ValueError("The following required columns are missing:\n\n"
-                         + "\n".join(f"- {c}" for c in missing)
-                         + "\n\nExpected columns are:\n\n"
-                         + "\n".join(f"- {c}" for c in TABLE_COLUMNS))
-    return rows
-
-
-class ResourceUploader:
-    """Adds files / links to existing datasets (logic of the original tool)."""
-
-    def __init__(self, api_key, progress_callback=None):
-        self.session = requests.Session()
-        self.session.headers.update({"accept": "application/json", "X-API-KEY": api_key})
-        self.progress_callback = progress_callback
-
-    def _progress(self, current, total, message=""):
-        if self.progress_callback:
-            try:
-                self.progress_callback(current, total, message)
-            except Exception:  # noqa: BLE001 - never let the GUI break an upload
-                logging.exception("Progress callback failed")
-
-    @staticmethod
-    def _json(response):
-        try:
-            return response.json()
-        except ValueError:
-            return {"raw_response": response.text}
-
-    @staticmethod
-    def _resource_id(data):
-        if not isinstance(data, dict):
-            return None
-        if data.get("id"):
-            return data["id"]
-        resource = data.get("resource")
-        if isinstance(resource, dict) and resource.get("id"):
-            return resource["id"]
-        return None
-
-    def upload_file(self, row):
-        dataset_id = clean(row["dataset_id"])
-        file_path = Path(clean(row["file_path"]))
-        if not file_path.exists():
-            return {"status": "error", "error": f"File not found: {file_path}"}
-        if not file_path.is_file():
-            return {"status": "error", "error": f"Path is not a file: {file_path}"}
-
-        fmt = clean(row["format"]).upper()
-        mime_type = SUPPORTED_FORMATS.get(fmt, "application/octet-stream")
-        upload_url = f"{API_ENDPOINT}datasets/{dataset_id}/upload/"
-        file_size = os.path.getsize(file_path)
-        parts = max(1, math.ceil(file_size / CHUNK_SIZE))
-        upload_uuid = str(uuid4())
-        self._progress(0, parts, f"Starting upload: {file_path.name} "
-                                 f"({file_size:,} bytes, {parts} part(s))")
-        try:
-            last_response_data = None
-            with file_path.open("rb") as handle:
-                chunk_index = 0
-                chunk_offset = 0
-                while True:
-                    chunk_data = handle.read(CHUNK_SIZE)  # one chunk in memory at a time
-                    if not chunk_data:
-                        break
-                    chunk_size = len(chunk_data)
-                    self._progress(chunk_index, parts,
-                                   f"Uploading {file_path.name}: part {chunk_index + 1} of {parts}")
-                    data = {
-                        "partindex": str(chunk_index),
-                        "partbyteoffset": str(chunk_offset),
-                        "chunksize": str(chunk_size),
-                        "totalparts": str(parts),
-                        "size": str(file_size),
-                        "filename": file_path.name,
-                        "uuid": upload_uuid,
-                    }
-                    files = {"file": (file_path.name, chunk_data, mime_type)}
-                    response = self.session.post(upload_url, data=data, files=files,
-                                                 timeout=(30, 1800))
-                    if not response.ok:
-                        return {"status": "error", "code": response.status_code,
-                                "error": f"Chunk {chunk_index + 1} of {parts} failed with HTTP "
-                                         f"{response.status_code}:\n{response.text}"}
-                    last_response_data = self._json(response)
-                    chunk_index += 1
-                    chunk_offset += chunk_size
-                    self._progress(chunk_index, parts,
-                                   f"Uploaded {file_path.name}: part {chunk_index} of {parts}")
-                    if parts == 1:
-                        # Small files: the single request is the complete upload;
-                        # do NOT send a second POST to finalise it.
-                        break
-
-            resource_id = self._resource_id(last_response_data)
-
-            if parts > 1:
-                self._progress(parts, parts,
-                               f"All chunks uploaded for {file_path.name}. Finalizing...")
-                finalize = self.session.post(
-                    upload_url,
-                    data={"uuid": upload_uuid, "filename": file_path.name,
-                          "size": str(file_size), "totalparts": str(parts)},
-                    timeout=60)
-                if not finalize.ok:
-                    return {"status": "error", "code": finalize.status_code,
-                            "error": f"Upload finalization failed with HTTP "
-                                     f"{finalize.status_code}:\n{finalize.text}"}
-                last_response_data = self._json(finalize)
-                resource_id = self._resource_id(last_response_data)
-
-            if not resource_id:
-                return {"status": "error",
-                        "error": "The file upload request succeeded, but the API did not "
-                                 f"return a resource ID.\n\nAPI response:\n{last_response_data}"}
-
-            metadata = {"type": convert_type(row["type"]), "format": fmt}
-            if clean(row.get("title")):
-                metadata["title"] = clean(row["title"])
-            if clean(row.get("description")):
-                metadata["description"] = clean(row["description"])
-            update = self.session.put(
-                f"{API_ENDPOINT}datasets/{dataset_id}/resources/{resource_id}/",
-                json=metadata, timeout=60)
-            if not update.ok:
-                return {"status": "error", "resource_id": resource_id,
-                        "error": f"Metadata update failed with HTTP "
-                                 f"{update.status_code}:\n{update.text}"}
-            self._progress(parts, parts, f"Completed: {file_path.name}")
-            return {"status": "success", "resource_id": resource_id}
-
-        except requests.RequestException as exc:
-            logging.exception("HTTP error during file upload")
-            return {"status": "error", "error": f"HTTP/network error: {exc}"}
-        except Exception as exc:  # noqa: BLE001
-            logging.exception("File upload failed")
-            return {"status": "error", "error": str(exc)}
-
-    def add_link(self, row):
-        dataset_id = clean(row["dataset_id"])
-        url_value = clean(row["url"])
-        if not url_value.startswith(("http://", "https://")):
-            return {"status": "error", "error": f"Invalid URL: {url_value}"}
-        payload = {"title": clean(row.get("title")), "description": clean(row.get("description")),
-                   "url": url_value, "type": "other", "filetype": "remote"}
-        try:
-            response = self.session.post(f"{API_ENDPOINT}datasets/{dataset_id}/resources/",
-                                         json=payload, timeout=60)
-            if not response.ok:
-                return {"status": "error", "code": response.status_code,
-                        "error": response.text}
-            return {"status": "success", "resource_id": response.json().get("id")}
-        except requests.RequestException as exc:
-            logging.exception("HTTP error while creating URL resource")
-            return {"status": "error", "error": str(exc)}
-        except Exception as exc:  # noqa: BLE001
-            logging.exception("URL resource creation failed")
-            return {"status": "error", "error": str(exc)}
-
-
-# ----------------------------------------------------------------------------
 # Bubble ("chip") widget
 # ----------------------------------------------------------------------------
+
 class TagFlow(ttk.Frame):
     """Wrapping rows of rounded bubbles drawn on a canvas.
 
@@ -597,12 +272,102 @@ class TagFlow(ttk.Frame):
 
 
 # ----------------------------------------------------------------------------
+# Autocomplete popup for entries (tags / zones / …), fed by the API suggest
+# endpoints through a debounced background call.
+# ----------------------------------------------------------------------------
+
+class SuggestPopup:
+    """A small list popup under an entry.
+
+    ``suggest(text)`` is called in a worker thread and must return a list of
+    strings. Selecting an item replaces the text after the last comma in the
+    entry (or the whole entry if there is no comma).
+    """
+
+    def __init__(self, app, entry, suggest):
+        self.app = app
+        self.entry = entry
+        self.suggest = suggest
+        self.win = None
+        self.listbox = None
+        self._after_id = None
+        self._req_id = 0
+
+    def schedule(self, text):
+        if self._after_id is not None:
+            self.app.after_cancel(self._after_id)
+        self._after_id = self.app.after(250, lambda: self._fetch(text))
+
+    def cancel(self):
+        if self._after_id is not None:
+            self.app.after_cancel(self._after_id)
+            self._after_id = None
+        self.hide()
+
+    def _fetch(self, text):
+        self._after_id = None
+        token = text.split(",")[-1].strip()
+        if len(token) < 2:
+            self.hide()
+            return
+        req = self._req_id = self._req_id + 1
+
+        def work():
+            try:
+                items = [str(i.get("text") or i.get("id") or i.get("name") or i)
+                         for i in self.suggest(token)][:12]
+            except Exception:  # noqa: BLE001 - autocomplete must never break the UI
+                items = []
+            self.app.ui(lambda: self._show(items) if req == self._req_id else None)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _show(self, items):
+        self.hide()
+        if not items:
+            return
+        self.win = tk.Toplevel(self.entry)
+        self.win.attributes("-topmost", True)
+        x = self.entry.winfo_rootx()
+        y = self.entry.winfo_rooty() + self.entry.winfo_height()
+        self.win.geometry(f"+{x}+{y}")
+        self.listbox = tk.Listbox(self.win, height=min(len(items), 10), exportselection=False)
+        for it in items:
+            self.listbox.insert("end", it)
+        self.listbox.pack(fill="both", expand=True)
+        self.listbox.bind("<Button-1>", self._pick)
+        self.listbox.bind("<Return>", self._pick)
+        self.entry.bind("<Escape>", lambda _e: self.hide(), add="+")
+
+    def _pick(self, _event):
+        sel = self.listbox.curselection()
+        if not sel:
+            return
+        value = self.listbox.get(sel[0])
+        text = self.entry.get()
+        head = text.rsplit(",", 1)[0] if "," in text else ""
+        self.entry.delete(0, "end")
+        self.entry.insert(0, (head + ", " if head else "") + value + ", ")
+        self.hide()
+
+    def hide(self):
+        if self.win is not None:
+            try:
+                self.win.destroy()
+            except tk.TclError:
+                pass
+            self.win = None
+            self.listbox = None
+
+
+# ----------------------------------------------------------------------------
 # Application
 # ----------------------------------------------------------------------------
+
 class KeywordManager(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("data.public.lu – Keyword Manager")
+        self.title("data.public.lu – Manager")
         self.geometry("1400x960")
         self.minsize(1100, 700)
 
@@ -612,22 +377,26 @@ class KeywordManager(tk.Tk):
             if str(cfg.get("font_size", "10")).isdigit() else 10
         self.p = PALETTES[self.theme]
 
-        self.datasets = {}   # id -> {"id", "title", "slug", "tags", "page"}
-        self.order = []      # ids in load order
-        self.checked = set() # ticked dataset ids
-        self.pending = {}    # id -> [keywords to add]
-        self.removals = {}   # id -> [existing tags to remove]
-        self.input_kws = []  # keyword bubbles typed by the user
-        self.queue = []      # file-uploader queue items
+        self.datasets = {}    # id -> {"id", "title", "slug", "tags", "page", "n_resources"}
+        self.order = []       # ids in load order
+        self.checked = set()  # ticked dataset ids
+        self.pending = {}     # id -> [keywords to add]
+        self.removals = {}    # id -> [existing tags to remove]
+        self.meta_staged = {} # id -> validated metadata payload (metadata tab)
+        self.input_kws = []   # keyword bubbles typed by the user
+        self.queue = []       # file-uploader queue items
+        self.create_queue = []  # new-dataset queue items
         self._uid = 0
         self.edit_uid = None
-        self.col_bases = []  # (treeview, {column: base width}) for font scaling
+        self.col_bases = []   # (treeview, {column: base width}) for font scaling
         self._auto_title = True
         self._auto_format = True
         self.sort_state = {"col": None, "reverse": False}
         self._last_checked = None
         self.busy = False
         self.ui_queue = queue.Queue()
+        self.vocab = {"licenses": [], "frequencies": [], "types": {}, "extensions": []}
+        self.meta_loaded = None  # dataset currently loaded in the metadata form
 
         self.api_key = tk.StringVar()
         self.org_id = tk.StringVar(value=cfg.get("org_id") or DEFAULT_ORG_ID)
@@ -643,9 +412,30 @@ class KeywordManager(tk.Tk):
         self.f_op = tk.StringVar(value="file_upload")
         self.f_path = tk.StringVar()
         self.f_url = tk.StringVar()
-        self.f_type = tk.StringVar(value=TYPE_DISPLAY[0])
+        self.f_type = tk.StringVar()
         self.f_format = tk.StringVar()
         self.f_title = tk.StringVar()
+        # metadata tab variables
+        self.m_ds = tk.StringVar()
+        self.m_title = tk.StringVar()
+        self.m_acronym = tk.StringVar()
+        self.m_license = tk.StringVar()
+        self.m_frequency = tk.StringVar()
+        self.m_freq_date = tk.StringVar()
+        self.m_private = tk.BooleanVar(value=False)
+        self.m_zones = tk.StringVar()
+        self.m_granularity = tk.StringVar()
+        self.m_temp_start = tk.StringVar()
+        self.m_temp_end = tk.StringVar()
+        self.m_cp_name = tk.StringVar()
+        self.m_cp_email = tk.StringVar()
+        # new-dataset tab variables
+        self.n_title = tk.StringVar()
+        self.n_acronym = tk.StringVar()
+        self.n_license = tk.StringVar()
+        self.n_frequency = tk.StringVar()
+        self.n_tags = tk.StringVar()
+        self.n_private = tk.BooleanVar(value=False)
 
         # fonts (resized together by apply_fonts)
         self.base_fonts = []
@@ -683,6 +473,17 @@ class KeywordManager(tk.Tk):
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self.after(100, self._poll_queue)
 
+    # ------------------------------------------------------------- the API
+    def api(self):
+        """A client bound to the API key currently in the entry."""
+        return DataPublicClient(api_key=self.api_key.get().strip())
+
+    def require_key(self):
+        if not self.api_key.get().strip():
+            messagebox.showwarning("API key missing", "Please enter your API key first.")
+            return False
+        return True
+
     # ------------------------------------------------------------ UI build
     def _build_ui(self):
         pad = {"padx": 6, "pady": 3}
@@ -690,7 +491,7 @@ class KeywordManager(tk.Tk):
         # --- top bar -------------------------------------------------------
         top = ttk.Frame(self)
         top.pack(fill="x", padx=10, pady=(8, 0))
-        ttk.Label(top, text="data.public.lu  ·  Keyword Manager",
+        ttk.Label(top, text="data.public.lu  ·  Manager",
                   font=self.title_font).pack(side="left")
         self.btn_theme = ttk.Button(top, command=self.toggle_theme)
         self.btn_theme.pack(side="right")
@@ -736,12 +537,25 @@ class KeywordManager(tk.Tk):
         self.notebook = ttk.Notebook(self)
         self.notebook.pack(fill="both", expand=True, padx=10, pady=(4, 6))
         self.tab_kw = ttk.Frame(self.notebook)
+        self.tab_meta = ttk.Frame(self.notebook)
         self.tab_up = ttk.Frame(self.notebook)
+        self.tab_new = ttk.Frame(self.notebook)
         self.notebook.add(self.tab_kw, text="Keyword editor")
+        self.notebook.add(self.tab_meta, text="Dataset metadata")
         self.notebook.add(self.tab_up, text="File uploader")
+        self.notebook.add(self.tab_new, text="New dataset")
 
-        # --- keyword editor: main split -------------------------------------
-        main = ttk.PanedWindow(self.tab_kw, orient="horizontal")
+        self._build_keyword_tab()
+        self._build_metadata_tab()
+        self._build_upload_tab()
+        self._build_new_tab()
+
+    def _build_keyword_tab(self):
+        pad = {"padx": 6, "pady": 3}
+        tab = self.tab_kw
+
+        # --- main split ----------------------------------------------------
+        main = ttk.PanedWindow(tab, orient="horizontal")
         main.pack(fill="both", expand=True, padx=4, pady=4)
 
         left = ttk.LabelFrame(main, text="2 · Datasets  (tick the boxes of the ones to change)")
@@ -813,7 +627,7 @@ class KeywordManager(tk.Tk):
         self.flow_tags = TagFlow(right, self, self.on_tag_chip, lines=5)
         self.flow_tags.grid(row=3, column=0, sticky="nsew", **pad)
 
-        ttk.Label(right, text="Keywords to apply  (type, then Enter or comma)",
+        ttk.Label(right, text="Keywords to apply  (type, then Enter or comma; suggestions come from the API)",
                   style="Muted.TLabel").grid(row=4, column=0, sticky="w", **pad)
         entry_row = ttk.Frame(right)
         entry_row.grid(row=5, column=0, sticky="ew", **pad)
@@ -823,6 +637,8 @@ class KeywordManager(tk.Tk):
         self.kw_entry.bind("<Return>", lambda _e: (self.commit_entry(), "break")[1])
         self.kw_entry.bind("<KeyRelease>", self.on_kw_key)
         self.kw_entry.bind("<BackSpace>", self.on_kw_backspace)
+        self.kw_suggest = SuggestPopup(self, self.kw_entry,
+                                       lambda q: self.api().suggest_tags(q))
         ttk.Button(entry_row, text="Clear", command=self.clear_input).grid(
             row=0, column=1, padx=(6, 0))
         self.flow_input = TagFlow(right, self, self.on_input_chip, lines=2,
@@ -853,7 +669,7 @@ class KeywordManager(tk.Tk):
         self.flows = [self.flow_tags, self.flow_input, self.flow_pop]
 
         # --- upload + log --------------------------------------------------
-        bottom = ttk.LabelFrame(self.tab_kw, text="4 · Upload keyword changes")
+        bottom = ttk.LabelFrame(tab, text="4 · Upload keyword changes")
         bottom.pack(fill="both", padx=4, pady=(4, 4))
         topline = ttk.Frame(bottom)
         topline.pack(fill="x", padx=4, pady=4)
@@ -877,8 +693,6 @@ class KeywordManager(tk.Tk):
         self.log_box.configure(yscrollcommand=lsb.set)
         self.log_box.pack(side="left", fill="both", expand=True)
         lsb.pack(side="right", fill="y")
-
-        self._build_upload_tab()
 
     # -------------------------------------------------- theme and font size
     def chip_colors(self, kind):
@@ -1006,7 +820,10 @@ class KeywordManager(tk.Tk):
         self.queue_tree.tag_configure("q_ok", background=p["add_bg"], foreground=p["add_fg"])
         self.queue_tree.tag_configure("q_err", background=p["rem_bg"], foreground=p["rem_fg"])
         self.queue_tree.tag_configure("q_busy", background=p["both_bg"], foreground=p["both_fg"])
-        for box in (self.log_box, self.ulog_box, self.f_desc):
+        self.create_tree.tag_configure("q_ok", background=p["add_bg"], foreground=p["add_fg"])
+        self.create_tree.tag_configure("q_err", background=p["rem_bg"], foreground=p["rem_fg"])
+        self.create_tree.tag_configure("q_busy", background=p["both_bg"], foreground=p["both_fg"])
+        for box in (self.log_box, self.ulog_box, self.f_desc, self.m_desc, self.n_desc):
             box.configure(bg=p["field"], fg=p["fg"], insertbackground=p["fg"],
                           highlightbackground=p["border"], highlightcolor=p["accent"],
                           selectbackground=p["sel_bg"], selectforeground=p["sel_fg"])
@@ -1085,7 +902,7 @@ class KeywordManager(tk.Tk):
             self.busy = busy
             state = "disabled" if busy else "normal"
             for b in (self.btn_test, self.btn_load, self.btn_add_one, self.btn_upload,
-                      self.btn_queue_upload):
+                      self.btn_queue_upload, self.btn_meta_upload, self.btn_create):
                 b.configure(state=state)
         self.ui(_apply)
 
@@ -1094,12 +911,12 @@ class KeywordManager(tk.Tk):
             messagebox.showinfo("Busy", "Another operation is still running.")
             return
         self.set_busy(True)
-        self.busy = True
 
         def wrapper():
             try:
                 target()
             except Exception as exc:  # noqa: BLE001 - surface everything to the user
+                logging.exception("Background task failed")
                 self.log(f"UNEXPECTED ERROR: {exc}")
                 self.set_status(f"Error: {exc}")
             finally:
@@ -1107,76 +924,99 @@ class KeywordManager(tk.Tk):
 
         threading.Thread(target=wrapper, daemon=True).start()
 
-    def headers(self):
-        h = {"Accept": "application/json", "Content-Type": "application/json"}
-        key = self.api_key.get().strip()
-        if key:
-            h["X-API-KEY"] = key
-        return h
-
-    def require_key(self):
-        if not self.api_key.get().strip():
-            messagebox.showwarning("API key missing", "Please enter your API key first.")
-            return False
-        return True
-
     # --------------------------------------------------------- API actions
     def test_key(self):
         if not self.require_key():
             return
-        hdrs = self.headers()
+        client = self.api()
 
         def work():
             self.set_status("Checking API key…")
             try:
-                r = requests.get(f"{API_ENDPOINT}me/", headers=hdrs, timeout=TIMEOUT)
-            except requests.RequestException as exc:
-                self.log(f"Could not connect: {exc}")
-                self.set_status("Connection failed.")
-                return
-            if r.status_code == 200:
-                me = r.json()
-                name = f"{me.get('first_name', '')} {me.get('last_name', '')}".strip()
-                self.log(f"Authentication OK – logged in as {name or me.get('slug', '?')}.")
-                self.set_status("API key is valid.")
-            else:
-                self.log(f"Authentication failed ({r.status_code}): {r.text[:300]}")
+                me = client.me()
+            except ApiError as exc:
+                self.log(f"Authentication failed ({exc.status}): {exc.body[:300]}")
                 self.set_status("API key rejected.")
+                return
+            name = f"{me.get('first_name', '')} {me.get('last_name', '')}".strip()
+            self.log(f"Authentication OK – logged in as {name or me.get('slug', '?')}.")
+            self.set_status("API key is valid – loading vocabularies…")
+            self.load_vocab(client, in_thread=True)
 
         self.run_in_thread(work)
+
+    def load_vocab(self, client=None, in_thread=False):
+        """Fetch the API vocabularies (licenses, frequencies, resource types,
+        extensions) and refresh the dropdowns that depend on them."""
+        client = client or self.api()
+
+        def work():
+            try:
+                self.vocab["licenses"] = client.licenses()
+                self.vocab["frequencies"] = client.frequencies()
+                self.vocab["types"] = client.resource_type_map()
+                self.vocab["extensions"] = client.extensions()
+            except ApiError as exc:
+                self.log(f"Could not load vocabularies: {exc}")
+                self.set_status("Vocabularies unavailable – using built-in fallback values.")
+                return
+
+            def apply():
+                self._refresh_vocab_widgets()
+                n = len(self.vocab["licenses"])
+                self.log(f"Vocabularies loaded: {n} licenses, "
+                         f"{len(self.vocab['frequencies'])} frequencies, "
+                         f"{len(self.vocab['types'])} resource types, "
+                         f"{len(self.vocab['extensions'])} allowed extensions.")
+                self.set_status("API vocabularies loaded.")
+            self.ui(apply)
+
+        if in_thread:
+            work()  # already running inside a worker thread
+        else:
+            self.run_in_thread(work)
+
+    def _license_choices(self):
+        return [""] + [f"{l['id']} – {l.get('title') or l['id']}"
+                       for l in self.vocab["licenses"]]
+
+    def _frequency_choices(self):
+        return [""] + [f"{f['id']} – {f.get('label') or f['id']}"
+                       for f in self.vocab["frequencies"]]
+
+    def _type_choices(self):
+        return [f"{rid} ({label})" for rid, label in self.vocab["types"].items()] \
+            or ["main (Fichier principal)"]
+
+    def _refresh_vocab_widgets(self):
+        """Re-fill the comboboxes that are driven by the API vocabularies."""
+        for combo, values in ((getattr(self, "m_license_combo", None), self._license_choices()),
+                              (getattr(self, "n_license_combo", None), self._license_choices()),
+                              (getattr(self, "m_freq_combo", None), self._frequency_choices()),
+                              (getattr(self, "n_freq_combo", None), self._frequency_choices()),
+                              (getattr(self, "f_type_combo", None), self._type_choices())):
+            if combo is not None:
+                combo.configure(values=values)
+        if getattr(self, "f_type_combo", None) and not self.f_type.get():
+            self.f_type.set(self._type_choices()[0])
 
     def load_org_datasets(self):
         org = self.org_id.get().strip()
         if not org:
-            messagebox.showwarning("Organisation ID missing", "Please enter an organisation ID.")
+            messagebox.showwarning("Organisation ID missing",
+                                   "Please enter an organisation ID.")
             return
-        hdrs = self.headers()
         self.save_config()
+        client = self.api()
 
         def work():
             self.log(f"Loading datasets of organisation {org}…")
-            loaded, page = [], 1
-            while True:
-                self.set_status(f"Loading datasets… page {page} ({len(loaded)} so far)")
-                try:
-                    r = requests.get(
-                        f"{API_ENDPOINT}datasets/",
-                        params={"organization": org, "page": page, "page_size": PAGE_SIZE},
-                        headers=hdrs, timeout=TIMEOUT)
-                except requests.RequestException as exc:
-                    self.log(f"ERROR loading page {page}: {exc}")
-                    self.set_status("Loading failed.")
-                    return
-                if r.status_code != 200:
-                    self.log(f"ERROR loading page {page}: {r.status_code} {r.text[:300]}")
-                    self.set_status("Loading failed.")
-                    return
-                payload = r.json()
-                items = payload.get("data", [])
-                loaded.extend(items)
-                if not items or not payload.get("next_page"):
-                    break
-                page += 1
+            try:
+                loaded = client.list_org_datasets(org)
+            except ApiError as exc:
+                self.log(f"ERROR loading datasets: {exc}")
+                self.set_status("Loading failed.")
+                return
 
             def apply():
                 for ds in loaded:
@@ -1186,6 +1026,8 @@ class KeywordManager(tk.Tk):
             self.ui(apply)
             self.log(f"Loaded {len(loaded)} dataset(s).")
             self.set_status(f"Loaded {len(loaded)} dataset(s).")
+            if not self.vocab["licenses"]:
+                self.load_vocab(client, in_thread=True)
 
         self.run_in_thread(work)
 
@@ -1194,20 +1036,16 @@ class KeywordManager(tk.Tk):
         if not ref:
             messagebox.showwarning("Nothing entered", "Enter a dataset ID, slug or URL.")
             return
-        hdrs = self.headers()
+        client = self.api()
 
         def work():
             self.set_status(f"Fetching dataset {ref}…")
             try:
-                r = requests.get(f"{API_ENDPOINT}datasets/{ref}/", headers=hdrs, timeout=TIMEOUT)
-            except requests.RequestException as exc:
-                self.log(f"ERROR fetching {ref}: {exc}")
-                return
-            if r.status_code != 200:
-                self.log(f"ERROR fetching {ref}: {r.status_code} {r.text[:300]}")
+                ds = client.get_dataset(ref)
+            except ApiError as exc:
+                self.log(f"ERROR fetching {ref}: {exc.status} {exc.body[:300]}")
                 self.set_status("Dataset not found.")
                 return
-            ds = r.json()
 
             def apply():
                 self._store_dataset(ds)
@@ -1224,7 +1062,7 @@ class KeywordManager(tk.Tk):
 
     def upload_changes(self):
         if not self.pending and not self.removals:
-            messagebox.showinfo("Nothing to upload", "No staged changes.")
+            messagebox.showinfo("Nothing to upload", "No staged keyword changes.")
             return
         if not self.require_key():
             return
@@ -1233,14 +1071,14 @@ class KeywordManager(tk.Tk):
         n_rem = sum(len(v) for v in self.removals.values())
         if not messagebox.askyesno(
                 "Confirm upload",
-                f"Apply changes to {len(job_ids)} dataset(s) on data.public.lu?\n\n"
+                f"Apply keyword changes to {len(job_ids)} dataset(s) on data.public.lu?\n\n"
                 f"  +  {n_add} keyword(s) to ADD\n"
                 f"  {MINUS}  {n_rem} keyword(s) to REMOVE\n\n"
                 f"All other existing tags are kept."):
             return
         jobs = {i: (list(self.pending.get(i, [])), list(self.removals.get(i, [])))
                 for i in job_ids}
-        hdrs = self.headers()
+        client = self.api()
 
         def work():
             ok = unchanged = failed = 0
@@ -1248,33 +1086,16 @@ class KeywordManager(tk.Tk):
             for i, (ds_id, (adds, rems)) in enumerate(jobs.items(), start=1):
                 title = self.datasets.get(ds_id, {}).get("title", ds_id)
                 self.set_status(f"Uploading {i}/{len(jobs)}: {title}")
-                url = f"{API_ENDPOINT}datasets/{ds_id}/"
                 try:
-                    r = requests.get(url, headers=hdrs, timeout=TIMEOUT)
-                    if r.status_code != 200:
-                        self.log(f"FAILED {ds_id}: could not fetch ({r.status_code}) {r.text[:200]}")
-                        failed += 1
-                        continue
-                    current = normalise_tags(r.json().get("tags"))
-                    rem_keys = {t.strip().casefold() for t in rems}
-                    kept = [t for t in current if t.strip().casefold() not in rem_keys]
-                    removed = [t for t in current if t.strip().casefold() in rem_keys]
-                    combined, added = merge_tags(kept, adds)
+                    added, removed, new_tags = client.update_tags(ds_id, add=adds, remove=rems)
                     if not added and not removed:
                         self.log(f"UNCHANGED {ds_id} ({title}): nothing to add or remove.")
                         unchanged += 1
-                        self.ui(lambda d=ds_id, t=current: self._mark_done(d, t))
-                        continue
-                    u = requests.put(url, headers=hdrs, json={"tags": combined}, timeout=TIMEOUT)
-                    if u.status_code in (200, 201):
-                        new_tags = normalise_tags(u.json().get("tags"))
+                    else:
                         self.log(f"OK {ds_id} ({title}): added {added}, removed {removed}")
                         ok += 1
-                        self.ui(lambda d=ds_id, t=new_tags: self._mark_done(d, t))
-                    else:
-                        self.log(f"FAILED {ds_id} ({title}): {u.status_code} {u.text[:300]}")
-                        failed += 1
-                except requests.RequestException as exc:
+                    self.ui(lambda d=ds_id, t=new_tags: self._mark_done(d, t))
+                except ApiError as exc:
                     self.log(f"FAILED {ds_id} ({title}): {exc}")
                     failed += 1
                 finally:
@@ -1317,7 +1138,8 @@ class KeywordManager(tk.Tk):
         for ds_id in self.order:
             if only_checked and ds_id not in self.checked:
                 continue
-            if only_staged and ds_id not in self.pending and ds_id not in self.removals:
+            if only_staged and ds_id not in self.pending and ds_id not in self.removals \
+                    and ds_id not in self.meta_staged:
                 continue
             ds = self.datasets[ds_id]
             haystack = " ".join([ds["title"], ds_id, " ".join(ds["tags"]),
@@ -1364,7 +1186,7 @@ class KeywordManager(tk.Tk):
             text=f"{len(ids)} shown · {len(self.order)} loaded · {len(self.checked)} ticked")
         n_add = sum(len(v) for v in self.pending.values())
         n_rem = sum(len(v) for v in self.removals.values())
-        n_ds = len(set(self.pending) | set(self.removals))
+        n_ds = len(set(self.pending) | set(self.removals) | set(self.meta_staged))
         if n_ds:
             self.sum_ds.configure(text=f"{n_ds} dataset(s) with staged changes:")
             self.sum_add.configure(text=f"+{n_add} to add")
@@ -1386,7 +1208,8 @@ class KeywordManager(tk.Tk):
         chips = [{"text": f"{tag}  {n}", "kind": "suggest", "icon": "+", "key": tag}
                  for tag, n in counter.most_common(60)]
         self.flow_pop.set_chips(chips)
-        self.refresh_up_tree()  # keeps the uploader's dataset list in sync
+        self.refresh_up_tree()   # keeps the uploader's dataset list in sync
+        self.refresh_meta_ds_list()
 
     def sort_by(self, col):
         if self.sort_state["col"] == col:
@@ -1433,7 +1256,7 @@ class KeywordManager(tk.Tk):
         return "break"
 
     def on_space(self, _event):
-        sel = [i for i in self.tree.selection()]
+        sel = list(self.tree.selection())
         if sel:
             new_state = not all(i in self.checked for i in sel)
             for i in sel:
@@ -1480,7 +1303,8 @@ class KeywordManager(tk.Tk):
         if not ids:
             messagebox.showinfo("Nothing ticked", "Tick the datasets to remove from the list.")
             return
-        staged = [i for i in ids if i in self.pending or i in self.removals]
+        staged = [i for i in ids if i in self.pending or i in self.removals
+                  or i in self.meta_staged]
         msg = (f"Remove {len(ids)} dataset(s) from this list?\n\n"
                f"This only removes them from this window – nothing is deleted "
                f"on data.public.lu.")
@@ -1498,7 +1322,7 @@ class KeywordManager(tk.Tk):
             return
         msg = ("Remove ALL datasets from this list?\n\nThis only clears this window – "
                "nothing is deleted on data.public.lu.")
-        if self.pending or self.removals:
+        if self.pending or self.removals or self.meta_staged:
             msg += "\n\nAll staged changes will be discarded."
         if messagebox.askyesno("Clear list", msg):
             self._drop(list(self.order))
@@ -1509,6 +1333,7 @@ class KeywordManager(tk.Tk):
             self.datasets.pop(i, None)
             self.pending.pop(i, None)
             self.removals.pop(i, None)
+            self.meta_staged.pop(i, None)
             self.checked.discard(i)
         self.order = [i for i in self.order if i in self.datasets]
         self._last_checked = None
@@ -1518,9 +1343,13 @@ class KeywordManager(tk.Tk):
     # ----------------------------------------------- keyword bubbles (input)
     def on_kw_key(self, event):
         if event.keysym in ("Return", "BackSpace"):
+            self.kw_suggest.cancel()
             return
         if "," in self.kw_var.get() or ";" in self.kw_var.get():
             self.commit_entry()
+            self.kw_suggest.cancel()
+        else:
+            self.kw_suggest.schedule(self.kw_var.get())
 
     def on_kw_backspace(self, _event):
         if not self.kw_var.get() and self.input_kws:
@@ -1724,10 +1553,11 @@ class KeywordManager(tk.Tk):
         self.refresh_tree()
 
     def clear_all_staged(self):
-        if (self.pending or self.removals) and messagebox.askyesno(
+        if (self.pending or self.removals or self.meta_staged) and messagebox.askyesno(
                 "Clear", "Discard all staged changes?"):
             self.pending.clear()
             self.removals.clear()
+            self.meta_staged.clear()
             self.refresh_tree()
 
     # ------------------------------------------------------------ CSV import
@@ -1743,28 +1573,23 @@ class KeywordManager(tk.Tk):
                 if not reader.fieldnames or not {"ID", "keyword"} <= set(reader.fieldnames):
                     messagebox.showerror("Invalid CSV", "The file needs the header:  ID|keyword")
                     return
-                rows = [(r["ID"].strip(), parse_keywords(r["keyword"] or ""))
-                        for r in reader if (r.get("ID") or "").strip()]
+                rows = [(clean(r["ID"]), parse_keywords(r.get("keyword") or ""))
+                        for r in reader if clean(r.get("ID"))]
         except OSError as exc:
             messagebox.showerror("Cannot read file", str(exc))
             return
 
         missing = [i for i, _ in rows if i not in self.datasets]
-        hdrs = self.headers()
+        client = self.api()
 
         def work():
             fetched = []
             for n, ds_id in enumerate(dict.fromkeys(missing), start=1):
                 self.set_status(f"Fetching unknown dataset {ds_id} ({n})…")
                 try:
-                    r = requests.get(f"{API_ENDPOINT}datasets/{ds_id}/",
-                                     headers=hdrs, timeout=TIMEOUT)
-                    if r.status_code == 200:
-                        fetched.append(r.json())
-                    else:
-                        self.log(f"CSV: dataset {ds_id} not found ({r.status_code}).")
-                except requests.RequestException as exc:
-                    self.log(f"CSV: error fetching {ds_id}: {exc}")
+                    fetched.append(client.get_dataset(ds_id))
+                except ApiError as exc:
+                    self.log(f"CSV: dataset {ds_id} not found ({exc.status}).")
 
             def apply():
                 for ds in fetched:
@@ -1781,6 +1606,641 @@ class KeywordManager(tk.Tk):
             self.ui(apply)
 
         self.run_in_thread(work)
+
+    # ======================================================== METADATA TAB
+    def _build_metadata_tab(self):
+        pad = {"padx": 6, "pady": 3}
+        tab = self.tab_meta
+
+        picker = ttk.LabelFrame(tab, text="A · Dataset  (the ticked datasets of the Keyword editor are the targets)")
+        picker.pack(fill="x", padx=6, pady=(8, 4))
+        picker.columnconfigure(1, weight=1)
+        ttk.Label(picker, text="Load into form:").grid(row=0, column=0, sticky="w", **pad)
+        self.m_ds_combo = ttk.Combobox(picker, textvariable=self.m_ds, state="readonly")
+        self.m_ds_combo.grid(row=0, column=1, sticky="ew", **pad)
+        ttk.Button(picker, text="Load", command=self.meta_load_selected).grid(
+            row=0, column=2, **pad)
+        self.meta_info = ttk.Label(picker, text="", style="Muted.TLabel")
+        self.meta_info.grid(row=1, column=0, columnspan=3, sticky="w", **pad)
+
+        form = ttk.LabelFrame(tab, text="B · Metadata  (empty fields are left unchanged; "
+                                        "license / frequency lists come from the API)")
+        form.pack(fill="both", expand=True, padx=6, pady=4)
+        form.columnconfigure(1, weight=1)
+        form.columnconfigure(3, weight=1)
+
+        ttk.Label(form, text="Title:").grid(row=0, column=0, sticky="w", **pad)
+        ttk.Entry(form, textvariable=self.m_title).grid(row=0, column=1, columnspan=3, sticky="ew", **pad)
+        ttk.Label(form, text="Acronym:").grid(row=1, column=0, sticky="w", **pad)
+        ttk.Entry(form, textvariable=self.m_acronym).grid(row=1, column=1, sticky="ew", **pad)
+        ttk.Label(form, text="License:").grid(row=1, column=2, sticky="w", **pad)
+        self.m_license_combo = ttk.Combobox(form, textvariable=self.m_license,
+                                            values=self._license_choices(), state="readonly")
+        self.m_license_combo.grid(row=1, column=3, sticky="ew", **pad)
+        ttk.Label(form, text="Update frequency:").grid(row=2, column=0, sticky="w", **pad)
+        self.m_freq_combo = ttk.Combobox(form, textvariable=self.m_frequency,
+                                         values=self._frequency_choices(), state="readonly")
+        self.m_freq_combo.grid(row=2, column=1, sticky="ew", **pad)
+        ttk.Label(form, text="Frequency date:").grid(row=2, column=2, sticky="w", **pad)
+        ttk.Entry(form, textvariable=self.m_freq_date).grid(row=2, column=3, sticky="ew", **pad)
+        ttk.Checkbutton(form, text="Private / draft", variable=self.m_private).grid(
+            row=3, column=0, columnspan=2, sticky="w", **pad)
+
+        ttk.Label(form, text="Description:").grid(row=4, column=0, sticky="nw", **pad)
+        self.m_desc = tk.Text(form, height=5, wrap="word", relief="flat",
+                              highlightthickness=1, bd=0)
+        self.m_desc.grid(row=4, column=1, columnspan=3, sticky="nsew", **pad)
+        form.rowconfigure(4, weight=1)
+
+        ttk.Label(form, text="Spatial zones:").grid(row=5, column=0, sticky="w", **pad)
+        zrow = ttk.Frame(form)
+        zrow.grid(row=5, column=1, columnspan=2, sticky="ew", **pad)
+        zrow.columnconfigure(0, weight=1)
+        ttk.Entry(zrow, textvariable=self.m_zones).grid(row=0, column=0, sticky="ew")
+        ttk.Button(zrow, text="Search zones…", command=self.meta_zone_dialog).grid(
+            row=0, column=1, padx=(6, 0))
+        ttk.Label(form, text="(comma-separated zone ids, e.g. country:lu, lu:commune:0304)",
+                  style="Muted.TLabel").grid(row=5, column=3, sticky="w", **pad)
+        ttk.Label(form, text="Granularity:").grid(row=6, column=0, sticky="w", **pad)
+        self.m_gran_combo = ttk.Combobox(form, textvariable=self.m_granularity,
+                                         values=COMMON_GRANULARITIES)
+        self.m_gran_combo.grid(row=6, column=1, sticky="ew", **pad)
+
+        ttk.Label(form, text="Temporal coverage:").grid(row=7, column=0, sticky="w", **pad)
+        trow = ttk.Frame(form)
+        trow.grid(row=7, column=1, columnspan=3, sticky="ew", **pad)
+        ttk.Label(trow, text="start").pack(side="left")
+        ttk.Entry(trow, textvariable=self.m_temp_start, width=14).pack(side="left", padx=4)
+        ttk.Label(trow, text="end").pack(side="left", padx=(10, 0))
+        ttk.Entry(trow, textvariable=self.m_temp_end, width=14).pack(side="left", padx=4)
+        ttk.Label(trow, text="(YYYY-MM-DD)", style="Muted.TLabel").pack(side="left", padx=6)
+
+        ttk.Label(form, text="Contact point:").grid(row=8, column=0, sticky="w", **pad)
+        crow = ttk.Frame(form)
+        crow.grid(row=8, column=1, columnspan=3, sticky="ew", **pad)
+        ttk.Label(crow, text="name").pack(side="left")
+        ttk.Entry(crow, textvariable=self.m_cp_name, width=24).pack(side="left", padx=4)
+        ttk.Label(crow, text="email").pack(side="left", padx=(10, 0))
+        ttk.Entry(crow, textvariable=self.m_cp_email, width=28).pack(side="left", padx=4)
+
+        actions = ttk.Frame(tab)
+        actions.pack(fill="x", padx=6, pady=4)
+        ttk.Button(actions, text="Stage for ticked datasets",
+                   style="Add.TButton", command=self.meta_stage).pack(side="left")
+        ttk.Button(actions, text="Clear staged metadata",
+                   command=self.meta_clear_staged).pack(side="left", padx=6)
+        self.meta_summary = ttk.Label(actions, text="No staged metadata changes.",
+                                      style="Muted.TLabel")
+        self.meta_summary.pack(side="left", padx=10)
+
+        bottom = ttk.LabelFrame(tab, text="C · Upload metadata changes")
+        bottom.pack(fill="x", padx=6, pady=(2, 6))
+        line = ttk.Frame(bottom)
+        line.pack(fill="x", padx=4, pady=4)
+        self.btn_meta_upload = ttk.Button(line, text="Upload staged metadata",
+                                          style="Accent.TButton", command=self.upload_metadata)
+        self.btn_meta_upload.pack(side="right")
+        self.meta_progress = ttk.Progressbar(line, length=220, mode="determinate")
+        self.meta_progress.pack(side="right", padx=10)
+        ttk.Label(line, text="Changes are validated against the API vocabularies "
+                             "(licenses, frequencies, zone ids) before they are staged."
+                  ).pack(side="left", padx=6)
+
+    def refresh_meta_ds_list(self):
+        if not hasattr(self, "m_ds_combo"):
+            return
+        choices = [f"{self.datasets[i]['title'] or i}  [{i}]" for i in self.order]
+        self.m_ds_combo.configure(values=choices)
+
+    def _meta_ds_id_from_combo(self):
+        text = self.m_ds.get()
+        m = re.search(r"\[([^\]]+)\]\s*$", text)
+        return m.group(1) if m else extract_dataset_ref(text)
+
+    def meta_load_selected(self):
+        ds_id = self._meta_ds_id_from_combo()
+        if not ds_id:
+            messagebox.showinfo("No dataset", "Pick a dataset in the list first.")
+            return
+        client = self.api()
+
+        def work():
+            self.set_status(f"Fetching dataset {ds_id}…")
+            try:
+                ds = client.get_dataset(ds_id)
+            except ApiError as exc:
+                self.log(f"ERROR fetching {ds_id}: {exc.status} {exc.body[:200]}")
+                return
+
+            def apply():
+                self.meta_loaded = ds
+                self._meta_fill_form(ds)
+                self.meta_info.configure(
+                    text=f"Loaded “{ds.get('title', '')}” – license={ds.get('license')}, "
+                         f"frequency={ds.get('frequency')}, tags={len(normalise_tags(ds.get('tags')))}")
+                self.set_status("Dataset loaded into the metadata form.")
+            self.ui(apply)
+
+        self.run_in_thread(work)
+
+    def _meta_fill_form(self, ds):
+        spatial = ds.get("spatial") or {}
+        tc = ds.get("temporal_coverage") or {}
+        cp = ds.get("contact_point") or {}
+        self.m_title.set(ds.get("title") or "")
+        self.m_acronym.set(ds.get("acronym") or "")
+        self.m_desc.delete("1.0", "end")
+        self.m_desc.insert("1.0", ds.get("description") or "")
+        self.m_license.set(self._choice_for_id(self._license_choices(), ds.get("license")))
+        self.m_frequency.set(self._choice_for_id(self._frequency_choices(), ds.get("frequency")))
+        self.m_freq_date.set((ds.get("frequency_date") or "")[:10])
+        self.m_private.set(bool(ds.get("private")))
+        self.m_zones.set(", ".join(spatial.get("zones") or []))
+        self.m_granularity.set(spatial.get("granularity") or "")
+        self.m_temp_start.set((tc.get("start") or "")[:10])
+        self.m_temp_end.set((tc.get("end") or "")[:10])
+        self.m_cp_name.set(cp.get("name") or "")
+        self.m_cp_email.set(cp.get("email") or "")
+
+    @staticmethod
+    def _choice_for_id(choices, value):
+        """Map an API id ('cc-zero') to its combobox label ('cc-zero – …')."""
+        if not value:
+            return ""
+        for c in choices:
+            if c == value or c.startswith(value + " "):
+                return c
+        return value
+
+    def meta_zone_dialog(self):
+        """Zone picker fed by GET /spatial/zones/suggest/ (runs in a thread)."""
+        dlg = tk.Toplevel(self)
+        dlg.title("Search spatial zones – data.public.lu")
+        dlg.geometry("520x360")
+        dlg.transient(self)
+        var = tk.StringVar()
+        entry = ttk.Entry(dlg, textvariable=var)
+        entry.pack(fill="x", padx=8, pady=8)
+        entry.focus_set()
+        lb = tk.Listbox(dlg, exportselection=False)
+        lb.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+        items = []
+
+        def fetch(_e=None):
+            nonlocal items
+            q = var.get().strip()
+            if len(q) < 2:
+                return
+            lb.delete(0, "end")
+            lb.insert("end", "…")
+
+            def work():
+                try:
+                    found = self.api().suggest_zones(q)
+                except ApiError as exc:
+                    found = []
+                    self.log(f"Zone suggest failed: {exc}")
+                self.ui(lambda: show(found))
+
+            def show(found):
+                nonlocal items
+                items = found
+                lb.delete(0, "end")
+                for z in found:
+                    lb.insert("end", f"{z.get('id')}  –  {z.get('name')} ({z.get('level')})")
+
+            self.run_in_thread(work) if not self.busy else threading.Thread(
+                target=work, daemon=True).start()
+
+        def add(_e=None):
+            sel = lb.curselection()
+            if not sel or not items:
+                return
+            zid = items[sel[0]]["id"]
+            current = [z.strip() for z in self.m_zones.get().split(",") if z.strip()]
+            if zid not in current:
+                current.append(zid)
+                self.m_zones.set(", ".join(current))
+                if not self.m_granularity.get().strip():
+                    self.m_granularity.set(items[sel[0]].get("level") or "")
+            dlg.destroy()
+
+        entry.bind("<KeyRelease>", fetch)
+        lb.bind("<Double-1>", add)
+        lb.bind("<Return>", add)
+        ttk.Button(dlg, text="Add zone", command=add).pack(pady=(0, 8))
+
+    def _meta_collect_changes(self):
+        """Diff the form against the loaded dataset; return the changes dict."""
+        loaded = self.meta_loaded or {}
+        changes = {}
+        if self.m_title.get().strip() != (loaded.get("title") or ""):
+            changes["title"] = self.m_title.get().strip()
+        if self.m_acronym.get().strip() != (loaded.get("acronym") or ""):
+            changes["acronym"] = self.m_acronym.get().strip()
+        desc = self.m_desc.get("1.0", "end").strip()
+        if desc != (loaded.get("description") or "").strip():
+            changes["description"] = desc
+        lic = self.m_license.get().split(" ")[0].strip()
+        if lic != (loaded.get("license") or ""):
+            changes["license"] = lic
+        freq = self.m_frequency.get().split(" ")[0].strip()
+        if freq != (loaded.get("frequency") or ""):
+            changes["frequency"] = freq
+        fdate = self.m_freq_date.get().strip()
+        if fdate != ((loaded.get("frequency_date") or "")[:10]):
+            changes["frequency_date"] = fdate
+        if bool(self.m_private.get()) != bool(loaded.get("private")):
+            changes["private"] = bool(self.m_private.get())
+        spatial = loaded.get("spatial") or {}
+        zones = [z.strip() for z in self.m_zones.get().split(",") if z.strip()]
+        gran = self.m_granularity.get().strip()
+        if zones != list(spatial.get("zones") or []) or gran != (spatial.get("granularity") or ""):
+            changes["spatial"] = {"zones": zones, "granularity": gran,
+                                  "geom": spatial.get("geom")}
+        tc = loaded.get("temporal_coverage") or {}
+        start, end = self.m_temp_start.get().strip(), self.m_temp_end.get().strip()
+        if start != ((tc.get("start") or "")[:10]) or end != ((tc.get("end") or "")[:10]):
+            changes["temporal_coverage"] = {"start": start, "end": end}
+        cp = loaded.get("contact_point") or {}
+        name, email = self.m_cp_name.get().strip(), self.m_cp_email.get().strip()
+        if name != (cp.get("name") or "") or email != (cp.get("email") or ""):
+            changes["contact_point"] = {"name": name, "email": email}
+        return changes
+
+    def meta_stage(self):
+        ids = self.target_ids()
+        if not ids:
+            messagebox.showinfo("Nothing ticked",
+                                "Tick the target datasets in the Keyword editor first.")
+            return
+        changes = self._meta_collect_changes()
+        if not changes:
+            messagebox.showinfo("No changes", "The form matches the loaded dataset – nothing to stage.")
+            return
+        try:
+            payload = self.api().build_dataset_payload(changes)
+        except (ApiError, ValueError) as exc:
+            messagebox.showerror("Validation failed (API vocabularies)", str(exc))
+            return
+        for ds_id in ids:
+            self.meta_staged[ds_id] = payload
+        self.refresh_tree()
+        self.meta_summary.configure(
+            text=f"{len(ids)} dataset(s) staged: {', '.join(sorted(payload))}")
+        self.set_status(f"Staged metadata changes ({', '.join(sorted(payload))}) for "
+                        f"{len(ids)} dataset(s) – nothing uploaded yet.")
+
+    def meta_clear_staged(self):
+        if self.meta_staged and messagebox.askyesno(
+                "Clear", "Discard all staged metadata changes?"):
+            self.meta_staged.clear()
+            self.refresh_tree()
+            self.meta_summary.configure(text="No staged metadata changes.")
+
+    def upload_metadata(self):
+        if not self.meta_staged:
+            messagebox.showinfo("Nothing to upload", "No staged metadata changes.")
+            return
+        if not self.require_key():
+            return
+        jobs = {i: dict(p) for i, p in self.meta_staged.items()}
+        if not messagebox.askyesno(
+                "Confirm upload",
+                f"Write metadata changes to {len(jobs)} dataset(s) on data.public.lu?\n\n"
+                + "\n".join(f"  {i}: {', '.join(sorted(p))}" for i, p in list(jobs.items())[:10])
+                + ("\n  …" if len(jobs) > 10 else "")):
+            return
+        client = self.api()
+
+        def work():
+            ok = failed = 0
+            self.ui(lambda: self.meta_progress.configure(maximum=len(jobs), value=0))
+            for i, (ds_id, payload) in enumerate(jobs.items(), start=1):
+                title = self.datasets.get(ds_id, {}).get("title", ds_id)
+                self.set_status(f"Updating {i}/{len(jobs)}: {title}")
+                try:
+                    client.update_dataset(ds_id, payload)
+                    ok += 1
+                    self.log(f"OK {ds_id} ({title}): updated {', '.join(sorted(payload))}")
+                except ApiError as exc:
+                    failed += 1
+                    self.log(f"FAILED {ds_id} ({title}): {exc.status} {exc.body[:300]}")
+                finally:
+                    self.ui(lambda v=i: self.meta_progress.configure(value=v))
+                    time.sleep(0.3)
+            self.ui(lambda: self.meta_staged.clear())
+            summary = f"Metadata upload finished – updated: {ok}, failed: {failed}"
+            self.log(summary)
+            self.set_status(summary)
+            self.ui(self.refresh_tree)
+
+        self.run_in_thread(work)
+
+    # ======================================================== NEW DATASET TAB
+    def _build_new_tab(self):
+        pad = {"padx": 6, "pady": 3}
+        tab = self.tab_new
+
+        form = ttk.LabelFrame(tab, text="A · New dataset  (license / frequency / tags are "
+                                        "validated against the data.public.lu API)")
+        form.pack(fill="x", padx=6, pady=(8, 4))
+        form.columnconfigure(1, weight=1)
+        form.columnconfigure(3, weight=1)
+
+        ttk.Label(form, text="Title *:").grid(row=0, column=0, sticky="w", **pad)
+        ttk.Entry(form, textvariable=self.n_title).grid(row=0, column=1, columnspan=3, sticky="ew", **pad)
+        ttk.Label(form, text="Acronym:").grid(row=1, column=0, sticky="w", **pad)
+        ttk.Entry(form, textvariable=self.n_acronym).grid(row=1, column=1, sticky="ew", **pad)
+        ttk.Label(form, text="License:").grid(row=1, column=2, sticky="w", **pad)
+        self.n_license_combo = ttk.Combobox(form, textvariable=self.n_license,
+                                            values=self._license_choices(), state="readonly")
+        self.n_license_combo.grid(row=1, column=3, sticky="ew", **pad)
+        ttk.Label(form, text="Frequency:").grid(row=2, column=0, sticky="w", **pad)
+        self.n_freq_combo = ttk.Combobox(form, textvariable=self.n_frequency,
+                                         values=self._frequency_choices(), state="readonly")
+        self.n_freq_combo.grid(row=2, column=1, sticky="ew", **pad)
+        ttk.Checkbutton(form, text="Create as private / draft", variable=self.n_private).grid(
+            row=2, column=2, columnspan=2, sticky="w", **pad)
+        ttk.Label(form, text="Tags:").grid(row=3, column=0, sticky="w", **pad)
+        self.n_tags_entry = ttk.Entry(form, textvariable=self.n_tags)
+        self.n_tags_entry.grid(row=3, column=1, columnspan=3, sticky="ew", **pad)
+        self.n_tags_suggest = SuggestPopup(self, self.n_tags_entry,
+                                           lambda q: self.api().suggest_tags(q))
+        self.n_tags_entry.bind("<KeyRelease>",
+                               lambda _e: self.n_tags_suggest.schedule(self.n_tags.get()))
+        ttk.Label(form, text="(comma-separated; autocomplete uses GET /tags/suggest/)",
+                  style="Muted.TLabel").grid(row=4, column=1, columnspan=3, sticky="w")
+        ttk.Label(form, text="Description:").grid(row=5, column=0, sticky="nw", **pad)
+        self.n_desc = tk.Text(form, height=5, wrap="word", relief="flat",
+                              highlightthickness=1, bd=0)
+        self.n_desc.grid(row=5, column=1, columnspan=3, sticky="nsew", **pad)
+        form.rowconfigure(5, weight=1)
+
+        btns = ttk.Frame(form)
+        btns.grid(row=6, column=0, columnspan=4, sticky="ew", **pad)
+        ttk.Button(btns, text="+  Add to creation queue", style="Add.TButton",
+                   command=self.create_add_form).pack(side="left")
+        ttk.Button(btns, text="Clear form", command=self.create_clear_form).pack(side="left", padx=6)
+        ttk.Button(btns, text="Import Excel / CSV…", command=self.create_import_table).pack(
+            side="right")
+        ttk.Button(btns, text="Save template…", command=self.create_save_template).pack(
+            side="right", padx=6)
+
+        qf = ttk.LabelFrame(tab, text="B · Creation queue  (datasets are created with "
+                                      "POST /datasets/ under the organisation above)")
+        qf.pack(fill="both", expand=True, padx=6, pady=4)
+        qbar = ttk.Frame(qf)
+        qbar.pack(fill="x", padx=4, pady=4)
+        ttk.Button(qbar, text="Remove selected",
+                   command=self.create_remove_selected).pack(side="left")
+        ttk.Button(qbar, text="Clear queue", command=self.create_clear_queue).pack(side="left", padx=6)
+        self.create_summary = ttk.Label(qbar, text="Queue is empty.")
+        self.create_summary.pack(side="left", padx=10)
+        self.btn_create = ttk.Button(qbar, text="Create datasets", style="Accent.TButton",
+                                     command=self.create_upload)
+        self.btn_create.pack(side="right")
+        self.create_progress = ttk.Progressbar(qbar, length=200, mode="determinate")
+        self.create_progress.pack(side="right", padx=10)
+
+        ccols = ("status", "title", "license", "frequency", "tags", "message")
+        self.create_tree = ttk.Treeview(qf, columns=ccols, show="headings", height=8)
+        c_base = {"status": 90, "title": 320, "license": 120, "frequency": 110,
+                  "tags": 260, "message": 300}
+        c_head = {"status": "Status", "title": "Title", "license": "License",
+                  "frequency": "Frequency", "tags": "Tags", "message": "Info"}
+        for col in ccols:
+            self.create_tree.heading(col, text=c_head[col])
+            self.create_tree.column(col, width=c_base[col], anchor="w")
+        self.col_bases.append((self.create_tree, c_base))
+        cvsb = ttk.Scrollbar(qf, orient="vertical", command=self.create_tree.yview)
+        self.create_tree.configure(yscrollcommand=cvsb.set)
+        cvsb.pack(side="right", fill="y")
+        self.create_tree.pack(fill="both", expand=True)
+        self.create_tree.bind("<Delete>", lambda _e: self.create_remove_selected())
+
+    def _create_item_from_fields(self, title, description, acronym, license, frequency,
+                                 tags_text, private):
+        """Validate one new-dataset row against the API and return a queue item."""
+        self._uid += 1
+        item = {"uid": self._uid, "status": "queued", "message": "",
+                "title": clean(title), "description": clean(description),
+                "acronym": clean(acronym), "license": clean(license),
+                "frequency": clean(frequency), "tags": parse_keywords(tags_text),
+                "private": bool(private)}
+        errs = []
+        if not item["title"]:
+            errs.append("title is required")
+        client = self.api()
+        lic = item["license"].split(" ")[0]
+        err = client.validate_license(lic)
+        if err:
+            errs.append(err)
+        else:
+            item["license"] = lic
+        freq = item["frequency"].split(" ")[0]
+        err = client.validate_frequency(freq)
+        if err:
+            errs.append(err)
+        else:
+            item["frequency"] = freq
+        if errs:
+            item["status"] = "invalid"
+            item["message"] = "; ".join(errs)
+        return item
+
+    def create_add_form(self):
+        item = self._create_item_from_fields(
+            self.n_title.get(), self.n_desc.get("1.0", "end"),
+            self.n_acronym.get(), self.n_license.get(), self.n_frequency.get(),
+            self.n_tags.get(), self.n_private.get())
+        self.create_queue.append(item)
+        self.refresh_create_queue()
+        if item["status"] == "invalid":
+            messagebox.showwarning("Row added but invalid", item["message"])
+        self.create_clear_form()
+
+    def create_clear_form(self):
+        self.n_title.set("")
+        self.n_acronym.set("")
+        self.n_license.set("")
+        self.n_frequency.set("")
+        self.n_tags.set("")
+        self.n_private.set(False)
+        self.n_desc.delete("1.0", "end")
+
+    CREATE_COLUMNS = ["dataset_title", "dataset_description", "license", "tags"]
+    CREATE_OPTIONAL = ["acronym", "frequency", "private"]
+
+    def create_import_table(self):
+        path = filedialog.askopenfilename(
+            title="Select input table (columns: dataset_title, dataset_description, "
+                  "license, tags, [acronym, frequency, private])",
+            filetypes=[("CSV and Excel files", "*.csv *.xlsx *.xls"),
+                       ("All files", "*.*")])
+        if not path:
+            return
+        try:
+            headers, rows = read_input_table(path)
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror("Cannot read table", str(exc))
+            return
+        missing = [c for c in self.CREATE_COLUMNS if c not in headers]
+        if missing:
+            messagebox.showerror(
+                "Missing columns",
+                "The table needs at least:\n\n"
+                + "\n".join(f"- {c}" for c in self.CREATE_COLUMNS)
+                + "\n\nOptional: " + ", ".join(self.CREATE_OPTIONAL))
+            return
+        added = invalid = 0
+        for r in rows:
+            priv = clean(r.get("private")).lower() in ("1", "true", "yes", "oui", "x")
+            item = self._create_item_from_fields(
+                r.get("dataset_title"), r.get("dataset_description"), r.get("acronym"),
+                r.get("license"), r.get("frequency"), r.get("tags"), priv)
+            self.create_queue.append(item)
+            added += 1
+            invalid += item["status"] == "invalid"
+        self.refresh_create_queue()
+        msg = f"Imported {added} row(s) from {Path(path).name}"
+        if invalid:
+            msg += f" – {invalid} invalid (see the Info column)"
+        self.log(msg)
+        self.set_status(msg)
+
+    def create_save_template(self):
+        path = filedialog.asksaveasfilename(
+            title="Save template", defaultextension=".csv", initialfile="create_datasets_template.csv",
+            filetypes=[("CSV", "*.csv")])
+        if not path:
+            return
+        try:
+            with open(path, "w", newline="", encoding="utf-8-sig") as fh:
+                writer = csv.writer(fh)
+                writer.writerow(self.CREATE_COLUMNS + self.CREATE_OPTIONAL)
+                writer.writerow(["My dataset", "Description (markdown)", "cc-zero",
+                                 "tag1, tag2", "", "annual", "false"])
+        except OSError as exc:
+            messagebox.showerror("Cannot save", str(exc))
+
+    def refresh_create_queue(self):
+        if not hasattr(self, "create_tree"):
+            return
+        self.create_tree.delete(*self.create_tree.get_children())
+        tags_map = {"queued": "", "invalid": "q_err", "creating": "q_busy",
+                    "done": "q_ok", "error": "q_err"}
+        for it in self.create_queue:
+            self.create_tree.insert(
+                "", "end", iid=str(it["uid"]),
+                values=(it["status"], it["title"], it["license"], it["frequency"],
+                        ", ".join(it["tags"]), it["message"]),
+                tags=(tags_map[it["status"]],) if tags_map[it["status"]] else ())
+        counts = Counter(it["status"] for it in self.create_queue)
+        if not self.create_queue:
+            self.create_summary.configure(text="Queue is empty.")
+        else:
+            self.create_summary.configure(
+                text=f"{len(self.create_queue)} row(s): {counts['queued']} ready, "
+                     f"{counts['done']} created, {counts['error']} failed, "
+                     f"{counts['invalid']} invalid")
+
+    def create_remove_selected(self):
+        if self.busy:
+            return
+        uids = {int(i) for i in self.create_tree.selection()}
+        self.create_queue = [it for it in self.create_queue if it["uid"] not in uids]
+        self.refresh_create_queue()
+
+    def create_clear_queue(self):
+        if self.busy:
+            return
+        if self.create_queue and messagebox.askyesno(
+                "Clear queue", "Remove all rows from the creation queue?\n\n"
+                               "(Nothing is deleted on data.public.lu.)"):
+            self.create_queue = []
+            self.refresh_create_queue()
+
+    def create_upload(self):
+        if self.busy:
+            messagebox.showinfo("Busy", "Another operation is still running.")
+            return
+        if not self.require_key():
+            return
+        todo = [it for it in self.create_queue if it["status"] in ("queued", "error")]
+        invalid = [it for it in self.create_queue if it["status"] == "invalid"]
+        if not todo:
+            messagebox.showinfo("Nothing to create",
+                                "The queue has no valid rows."
+                                + (f"\n\nFirst problem: {invalid[0]['message']}" if invalid else ""))
+            return
+        org = self.org_id.get().strip()
+        if not org:
+            messagebox.showwarning("Organisation ID missing",
+                                   "Enter the organisation ID in the connection bar.")
+            return
+        if not messagebox.askyesno(
+                "Confirm creation",
+                f"Create {len(todo)} dataset(s) on data.public.lu under organisation {org}?"
+                + (f"\n\n{len(invalid)} invalid row(s) will be skipped." if invalid else "")):
+            return
+        client = self.api()
+
+        def work():
+            try:
+                me = client.me()
+                owner_id = me.get("id")
+            except ApiError as exc:
+                self.log(f"Could not read the authenticated user: {exc}")
+                owner_id = None
+            ok = failed = 0
+            n = len(todo)
+            self.ui(lambda: self.create_progress.configure(maximum=n, value=0))
+            for idx, item in enumerate(todo):
+                self.set_status(f"Creating {idx + 1}/{n}: {item['title']}")
+                self.ui(lambda it=item: self._set_create_state(it, "creating", ""))
+                payload = {"title": item["title"], "description": item["description"],
+                           "tags": item["tags"], "private": item["private"],
+                           "organization": org}
+                if item["acronym"]:
+                    payload["acronym"] = item["acronym"]
+                if item["license"]:
+                    payload["license"] = item["license"]
+                if item["frequency"]:
+                    payload["frequency"] = item["frequency"]
+                if owner_id:
+                    payload["owner"] = owner_id
+                try:
+                    result = client.create_dataset(payload)
+                    ok += 1
+                    new_id = result.get("id") or result.get("slug", "?")
+                    self.log(f"OK created “{item['title']}” -> {new_id}")
+                    self.ui(lambda it=item, r=result: self._apply_create_result(it, r))
+                except ApiError as exc:
+                    failed += 1
+                    self.log(f"FAILED “{item['title']}”: {exc.status} {exc.body[:300]}")
+                    self.ui(lambda it=item, e=exc: self._set_create_state(
+                        it, "error", f"HTTP {e.status}: {e.body[:200]}"))
+                finally:
+                    self.ui(lambda v=idx + 1: self.create_progress.configure(value=v))
+                    time.sleep(0.3)
+            summary = f"Creation finished – created: {ok}, failed: {failed}"
+            self.log(summary)
+            self.set_status(summary)
+
+        self.run_in_thread(work)
+
+    def _set_create_state(self, item, status, message):
+        item["status"], item["message"] = status, message
+        self.refresh_create_queue()
+
+    def _apply_create_result(self, item, result):
+        item["status"] = "done"
+        item["message"] = f"id {result.get('id') or result.get('slug', '?')}"
+        self._store_dataset(result)
+        self.refresh_create_queue()
+        self.refresh_tree()
+        self.rebuild_frequent()
 
     # ======================================================== FILE UPLOADER TAB
     def _build_upload_tab(self):
@@ -1876,9 +2336,11 @@ class KeywordManager(tk.Tk):
         self.f_url_entry.grid(row=3, column=1, sticky="ew", **pad)
 
         ttk.Label(right, text="Type:").grid(row=4, column=0, sticky="w", **pad)
-        self.f_type_combo = ttk.Combobox(right, textvariable=self.f_type, values=TYPE_DISPLAY,
-                                         state="readonly")
+        self.f_type_combo = ttk.Combobox(right, textvariable=self.f_type,
+                                         values=self._type_choices(), state="readonly")
         self.f_type_combo.grid(row=4, column=1, sticky="ew", **pad)
+        if not self.f_type.get():
+            self.f_type.set(self._type_choices()[0])
 
         ttk.Label(right, text="Format:").grid(row=5, column=0, sticky="w", **pad)
         self.f_format_combo = ttk.Combobox(right, textvariable=self.f_format,
@@ -1893,8 +2355,8 @@ class KeywordManager(tk.Tk):
         self.f_title_entry.bind("<KeyRelease>", self._on_title_key)
 
         ttk.Label(right, text="Description:").grid(row=7, column=0, sticky="nw", **pad)
-        self.f_desc = tk.Text(right, height=4, wrap="word", font="TkDefaultFont",
-                              relief="flat", highlightthickness=1, bd=0)
+        self.f_desc = tk.Text(right, height=4, wrap="word", relief="flat",
+                              highlightthickness=1, bd=0)
         self.f_desc.grid(row=7, column=1, sticky="nsew", **pad)
 
         btns = ttk.Frame(right)
@@ -1916,8 +2378,7 @@ class KeywordManager(tk.Tk):
         ttk.Button(qbar, text="Save template…", command=self.save_template
                    ).pack(side="left", padx=6)
         ttk.Button(qbar, text="Clear queue", command=self.clear_queue).pack(side="right")
-        ttk.Button(qbar, text="Remove finished", command=self.remove_finished
-                   ).pack(side="right", padx=6)
+        ttk.Button(qbar, text="Remove finished", command=self.remove_finished).pack(side="right", padx=6)
         ttk.Button(qbar, text="Remove selected", command=self.remove_selected_queue
                    ).pack(side="right")
         qcols = ("status", "dataset", "operation", "target", "type", "format", "title", "message")
@@ -2020,7 +2481,8 @@ class KeywordManager(tk.Tk):
             return
         fp = Path(raw)
         if self._auto_format or not self.f_format.get():
-            self.f_format.set(EXT_TO_FORMAT.get(fp.suffix.lower(), "OTHER"))
+            fmt, _mime = self.api().format_for_file(raw)
+            self.f_format.set(fmt)
             self._auto_format = True
         if (self._auto_title or not self.f_title.get().strip()) and fp.stem:
             self.f_title.set(fp.stem)
@@ -2030,7 +2492,8 @@ class KeywordManager(tk.Tk):
         self.f_op.set("file_upload")
         for var in (self.f_path, self.f_url, self.f_format, self.f_title):
             var.set("")
-        self.f_type.set(TYPE_DISPLAY[0])
+        if self.f_type_combo.cget("values"):
+            self.f_type.set(self.f_type_combo.cget("values")[0])
         self.f_desc.delete("1.0", "end")
         self._auto_title = self._auto_format = True
         self.edit_uid = None
@@ -2061,14 +2524,47 @@ class KeywordManager(tk.Tk):
                      "status": "queued", "message": ""})
         return item
 
+    def _validate_op(self, item):
+        """Return an error message, or '' if the queue item is valid.
+        Uses the API vocabularies: resource types, allowed extensions, formats."""
+        if not clean(item.get("dataset_id")):
+            return "dataset_id is missing"
+        op = clean(item.get("operation"))
+        client = self.api()
+        if op == "file_upload":
+            path = clean(item.get("file_path"))
+            if not path:
+                return "file_path is missing"
+            fp = Path(path)
+            if not fp.exists():
+                return f"File not found: {fp}"
+            if not fp.is_file():
+                return f"Not a file: {fp}"
+            err = client.validate_resource_type(item.get("type"))
+            if err:
+                return err
+            fmt = clean(item.get("format")).upper()
+            if fmt not in SUPPORTED_FORMATS:
+                return (f"Unsupported format '{fmt}' (allowed: "
+                        f"{', '.join(SUPPORTED_FORMATS)})")
+            ext_err = client.validate_extension(path)
+            if ext_err:
+                return ext_err
+        elif op == "add_link":
+            if not clean(item.get("url")).startswith(("http://", "https://")):
+                return "URL is missing or invalid (must start with http:// or https://)"
+        else:
+            return f"Invalid operation '{op}' (use file_upload or add_link)"
+        return ""
+
     def _check_item(self, item):
-        err = validate_op(item)
+        err = self._validate_op(item)
         if err:
             item["status"], item["message"] = "invalid", err
             return
         item["status"], item["message"] = "queued", ""
         if item["operation"] == "file_upload":
-            item["type"] = convert_type(item["type"])
+            item["type"] = normalise_resource_type(item["type"], self.vocab["types"])
             item["format"] = clean(item["format"]).upper()
             size = os.path.getsize(item["file_path"])
             item["message"] = f"{human_size(size)} · {max(1, math.ceil(size / CHUNK_SIZE))} part(s)"
@@ -2090,7 +2586,7 @@ class KeywordManager(tk.Tk):
             messagebox.showinfo("No dataset", "Select one or more datasets in list A first.")
             return
         probe = dict(base, dataset_id=ids[0])
-        err = validate_op(probe)
+        err = self._validate_op(probe)
         if err:
             messagebox.showwarning("Check the form", err)
             return
@@ -2112,8 +2608,9 @@ class KeywordManager(tk.Tk):
         self.f_op.set(item["operation"])
         self.f_path.set(item["file_path"])
         self.f_url.set(item["url"])
-        self.f_type.set(next((d for d in TYPE_DISPLAY if d.split(" ")[0] == item["type"]),
-                             TYPE_DISPLAY[0]))
+        values = self.f_type_combo.cget("values") or []
+        self.f_type.set(next((d for d in values if d.split(" ")[0] == item["type"]),
+                             values[0] if values else item["type"]))
         self.f_format.set(item["format"])
         self.f_title.set(item["title"])
         self.f_desc.delete("1.0", "end")
@@ -2133,7 +2630,7 @@ class KeywordManager(tk.Tk):
             is_file = it["operation"] == "file_upload"
             self.queue_tree.insert(
                 "", "end", iid=str(it["uid"]),
-                values=(STATUS_TEXT.get(it["status"], it["status"]),
+                values=(it["status"],
                         it["dataset_title"] or it["dataset_id"],
                         "file" if is_file else "link",
                         it["file_path"] if is_file else it["url"],
@@ -2186,9 +2683,18 @@ class KeywordManager(tk.Tk):
         if not path:
             return
         try:
-            rows = read_input_table(path)
+            headers, rows = read_input_table(path)
         except Exception as exc:  # noqa: BLE001
             messagebox.showerror("Cannot read table", str(exc))
+            return
+        required = ["dataset_id", "operation_type"]
+        missing = [c for c in required if c not in headers]
+        if missing:
+            messagebox.showerror(
+                "Missing columns",
+                "The table needs at least:\n\n" + "\n".join(f"- {c}" for c in missing)
+                + "\n\nExpected columns: dataset_id, operation_type, file_path, url, "
+                  "type, format, title, description")
             return
         folder = self.data_folder.get().strip()
         added = invalid = 0
@@ -2222,6 +2728,8 @@ class KeywordManager(tk.Tk):
             filetypes=[("CSV", "*.csv")])
         if not path:
             return
+        columns = ["dataset_id", "operation_type", "file_path", "url",
+                   "type", "format", "title", "description"]
         examples = [
             ["<dataset id>", "file_upload", "my_data.csv", "", "main", "CSV",
              "My data (2026)", "Short description"],
@@ -2231,7 +2739,7 @@ class KeywordManager(tk.Tk):
         try:
             with open(path, "w", newline="", encoding="utf-8-sig") as fh:
                 writer = csv.writer(fh)
-                writer.writerow(TABLE_COLUMNS)
+                writer.writerow(columns)
                 writer.writerows(examples)
         except OSError as exc:
             messagebox.showerror("Cannot save", str(exc))
@@ -2264,7 +2772,7 @@ class KeywordManager(tk.Tk):
             msg += f"\n\n{len(invalid)} invalid row(s) will be skipped."
         if not messagebox.askyesno("Confirm upload", msg):
             return
-        key = self.api_key.get().strip()
+        client = self.api()
         n = len(items)
         state = {"idx": 0}
         self.up_progress.configure(value=0)
@@ -2275,17 +2783,30 @@ class KeywordManager(tk.Tk):
             self.ulog(message)
 
         def work():
-            uploader = ResourceUploader(key, progress_callback=cb)
             report, ok, failed = [], 0, 0
             for idx, item in enumerate(items):
                 state["idx"] = idx
                 self.ui(lambda it=item: self._set_item_state(it, "uploading", ""))
                 self.set_status(f"Uploading {idx + 1}/{n}…")
                 self.ulog(f"[{idx + 1}/{n}] {item['operation']} -> dataset {item['dataset_id']}")
-                if item["operation"] == "file_upload":
-                    result = uploader.upload_file(item)
-                else:
-                    result = uploader.add_link(item)
+                try:
+                    if item["operation"] == "file_upload":
+                        resource_id, _data = client.upload_file(
+                            item["dataset_id"], item["file_path"], on_progress=cb)
+                        client.set_resource_metadata(
+                            item["dataset_id"], resource_id, res_type=item["type"],
+                            fmt=item["format"], title=item["title"],
+                            description=item["description"])
+                        result = {"status": "success", "resource_id": resource_id}
+                    else:
+                        res = client.add_link(item["dataset_id"], item["url"],
+                                              title=item["title"],
+                                              description=item["description"])
+                        result = {"status": "success", "resource_id": res.get("id")}
+                except ApiError as exc:
+                    result = {"status": "error", "error": f"HTTP {exc.status}: {exc.body[:400]}"}
+                except Exception as exc:  # noqa: BLE001
+                    result = {"status": "error", "error": str(exc)}
                 self.ui(lambda it=item, res=result: self._apply_result(it, res))
                 if result.get("status") == "success":
                     ok += 1
@@ -2344,4 +2865,6 @@ class KeywordManager(tk.Tk):
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO,
+                        format="%(asctime)s %(levelname)s: %(message)s")
     KeywordManager().mainloop()
