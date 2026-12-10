@@ -34,7 +34,10 @@ Tabs
 3. File uploader – add files or links to existing datasets. Resource types
    come from GET /datasets/resource_types/, file extensions are checked
    against GET /datasets/extensions/, formats against
-   GET /datasets/suggest/formats/. Uploads are chunked (10 MB parts) via
+   GET /datasets/suggest/formats/. For links (add_link) the resource type
+   is selectable (default "other") and the format is locked to "URL"
+   (data.public.lu stores remote resources as filetype "remote",
+   format "url"). Uploads are chunked (10 MB parts) via
    POST /datasets/{id}/upload/. Queue can be filled from the form or
    imported from a CSV / Excel table (columns: dataset_id, operation_type
    [file_upload | add_link], file_path, url, type, format, title,
@@ -79,6 +82,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from datapublic_client import (  # noqa: E402
     ApiError,
     DataPublicClient,
+    LINK_DEFAULT_TYPE,
+    LINK_FORMAT,
     SUPPORTED_FORMATS,
     CHUNK_SIZE,
     clean,
@@ -2460,8 +2465,20 @@ class KeywordManager(tk.Tk):
         self.f_path_entry.configure(state="normal" if file_mode else "disabled")
         self.btn_browse_file.configure(state="normal" if file_mode else "disabled")
         self.f_url_entry.configure(state="disabled" if file_mode else "normal")
-        self.f_type_combo.configure(state="readonly" if file_mode else "disabled")
-        self.f_format_combo.configure(state="readonly" if file_mode else "disabled")
+        self.f_type_combo.configure(state="readonly")
+        values = self._type_choices()
+        self.f_type_combo.configure(values=values)
+        if file_mode:
+            self.f_format_combo.configure(state="readonly")
+            if self.f_type.get().split(" ")[0] not in {v.split(" ")[0] for v in values}:
+                self.f_type.set(values[0] if values else "")
+        else:
+            # links: type is selected manually (default "other");
+            # the format is locked to "URL" (the platform's link format "url")
+            self.f_format_combo.configure(state="disabled")
+            self.f_type.set(next((v for v in values if v.split(" ")[0] == LINK_DEFAULT_TYPE),
+                                 values[0] if values else ""))
+            self.f_format.set("URL")
 
     def _on_title_key(self, event):
         if event.keysym not in ("Tab", "ISO_Left_Tab", "Shift_L", "Shift_R"):
@@ -2512,7 +2529,8 @@ class KeywordManager(tk.Tk):
             item["format"] = self.f_format.get().strip().upper()
         else:
             item["url"] = self.f_url.get().strip()
-            item["type"] = "other"
+            item["type"] = self.f_type.get().split(" ")[0] or LINK_DEFAULT_TYPE
+            item["format"] = "URL"  # locked for links
         return item
 
     # --------------------------------------------------------------- queue
@@ -2553,6 +2571,13 @@ class KeywordManager(tk.Tk):
         elif op == "add_link":
             if not clean(item.get("url")).startswith(("http://", "https://")):
                 return "URL is missing or invalid (must start with http:// or https://)"
+            rtype = clean(item.get("type")) or LINK_DEFAULT_TYPE
+            known = set(self.vocab["types"])
+            if rtype not in known:
+                return f"Invalid type '{rtype}' (allowed: {', '.join(sorted(known))})"
+            fmt = clean(item.get("format")).upper() or "URL"
+            if fmt != "URL":
+                return "Links always use the format 'URL' (url) – it cannot be changed"
         else:
             return f"Invalid operation '{op}' (use file_upload or add_link)"
         return ""
@@ -2568,6 +2593,10 @@ class KeywordManager(tk.Tk):
             item["format"] = clean(item["format"]).upper()
             size = os.path.getsize(item["file_path"])
             item["message"] = f"{human_size(size)} · {max(1, math.ceil(size / CHUNK_SIZE))} part(s)"
+        else:
+            item["type"] = normalise_resource_type(
+                clean(item.get("type")) or LINK_DEFAULT_TYPE, self.vocab["types"])
+            item["format"] = "URL"  # locked for links
 
     def add_to_queue(self):
         base = self.collect_form()
@@ -2606,6 +2635,7 @@ class KeywordManager(tk.Tk):
             return
         self.edit_uid = item["uid"]
         self.f_op.set(item["operation"])
+        self.on_op_changed()  # sets the mode defaults before the row values are loaded
         self.f_path.set(item["file_path"])
         self.f_url.set(item["url"])
         values = self.f_type_combo.cget("values") or []
@@ -2616,7 +2646,6 @@ class KeywordManager(tk.Tk):
         self.f_desc.delete("1.0", "end")
         self.f_desc.insert("1.0", item["description"])
         self._auto_title = self._auto_format = False
-        self.on_op_changed()
         self.btn_add_queue.configure(text="Save changes to row")
         self.edit_label.configure(
             text=f"Editing a queue row (dataset {item['dataset_title'] or item['dataset_id']}). "
@@ -2634,7 +2663,7 @@ class KeywordManager(tk.Tk):
                         it["dataset_title"] or it["dataset_id"],
                         "file" if is_file else "link",
                         it["file_path"] if is_file else it["url"],
-                        it["type"] if is_file else "", it["format"] if is_file else "",
+                        it["type"], it["format"],
                         it["title"], it["message"]),
                 tags=(tags[it["status"]],) if it["status"] in tags else ())
         keep = [i for i in selected if self.queue_tree.exists(i)]
@@ -2700,13 +2729,18 @@ class KeywordManager(tk.Tk):
         added = invalid = 0
         for r in rows:
             op = clean(r.get("operation_type"))
+            if op == "file_upload":
+                rtype, rfmt = clean(r.get("type")), clean(r.get("format")).upper()
+            else:  # add_link: type defaults to "other", format is locked to "URL"
+                rtype = clean(r.get("type")) or LINK_DEFAULT_TYPE
+                rfmt = "URL"
             base = {
                 "operation": op,
                 "file_path": (resolve_table_path(r.get("file_path"), folder)
                               if op == "file_upload" else clean(r.get("file_path"))),
                 "url": clean(r.get("url")),
-                "type": clean(r.get("type")) if op == "file_upload" else "other",
-                "format": clean(r.get("format")).upper(),
+                "type": rtype,
+                "format": rfmt,
                 "title": clean(r.get("title")),
                 "description": clean(r.get("description")),
             }
@@ -2733,7 +2767,7 @@ class KeywordManager(tk.Tk):
         examples = [
             ["<dataset id>", "file_upload", "my_data.csv", "", "main", "CSV",
              "My data (2026)", "Short description"],
-            ["<dataset id>", "add_link", "", "https://example.org/page", "", "",
+            ["<dataset id>", "add_link", "", "https://example.org/page", "other", "URL",
              "Project website", "Link to the project"],
         ]
         try:
@@ -2801,7 +2835,9 @@ class KeywordManager(tk.Tk):
                     else:
                         res = client.add_link(item["dataset_id"], item["url"],
                                               title=item["title"],
-                                              description=item["description"])
+                                              description=item["description"],
+                                              res_type=item.get("type") or LINK_DEFAULT_TYPE,
+                                              fmt=item.get("format") or "URL")
                         result = {"status": "success", "resource_id": res.get("id")}
                 except ApiError as exc:
                     result = {"status": "error", "error": f"HTTP {exc.status}: {exc.body[:400]}"}

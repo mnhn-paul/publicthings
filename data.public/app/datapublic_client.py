@@ -93,6 +93,12 @@ EXT_TO_FORMAT = {
     ".pdf": "PDF", ".zip": "ZIP", ".xlsx": "XLSX", ".xls": "XLSX", ".shp": "SHP",
 }
 
+# When adding a link (URL) to a dataset, the platform stores it as
+# filetype "remote" with format "url" (LINK_FORMAT); the resource type is
+# chosen by the user and defaults to "other".
+LINK_FORMAT = "url"
+LINK_DEFAULT_TYPE = "other"
+
 
 # ---------------------------------------------------------------------------
 # Small pure helpers (shared by GUI and CLI)
@@ -456,13 +462,22 @@ class DataPublicClient:
             "PUT", f"datasets/{extract_dataset_ref(ds_id)}/resources/{resource_id}/",
             json=metadata).json()
 
-    def add_link(self, ds_id, url, title="", description="", res_type="other"):
-        """POST a remote (URL) resource to a dataset."""
+    def add_link(self, ds_id, url, title="", description="", res_type=LINK_DEFAULT_TYPE,
+                 fmt=LINK_FORMAT):
+        """POST a remote (URL) resource to a dataset.
+
+        On data.public.lu a link is stored as ``filetype: "remote"`` with
+        ``format: "url"`` (see e.g. the Sketchfab link on
+        /datasets/3d-reconstruction-of-a-clacivula-via-photogrammetry/).
+        The resource type is freely chosen from the platform's resource
+        types (GET /datasets/resource_types/) and defaults to "other".
+        """
         url = clean(url)
         if not url.startswith(("http://", "https://")):
             raise ApiError(f"Invalid URL: {url}")
         payload = {"title": clean(title), "description": clean(description),
-                   "url": url, "type": res_type, "filetype": "remote"}
+                   "url": url, "type": clean(res_type) or LINK_DEFAULT_TYPE,
+                   "filetype": "remote", "format": (clean(fmt) or LINK_FORMAT).lower()}
         return self._request(
             "POST", f"datasets/{extract_dataset_ref(ds_id)}/resources/",
             json=payload).json()
