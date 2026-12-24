@@ -1,0 +1,963 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sketchfab Model Stats</title>
+    <meta name="description" content="Live per-model statistics (views, likes, downloads) for a Sketchfab user — default mnhnl, Musée national d'histoire naturelle Luxembourg — via the Sketchfab Data API v3, with a sortable table and CSV export.">
+    <link rel="stylesheet" href="../assets/theme.css">
+    <link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+    <script src="../assets/nav.js"></script>
+    <style>
+        body {
+            margin: 20px;
+            line-height: 1.5;
+            color: var(--fg);
+            background: var(--bg);
+        }
+        h1 {
+            color: var(--fg);
+            margin-bottom: 4px;
+        }
+        .subtitle {
+            color: var(--mut);
+            font-size: 0.95em;
+            margin-top: 0;
+            margin-bottom: 8px;
+        }
+        .hint {
+            color: var(--mut);
+            font-size: 0.82em;
+            margin: 0 0 15px;
+        }
+        .header-controls {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 10px;
+            margin-bottom: 20px;
+            font-size: 0.9em;
+        }
+        .header-controls-left {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+        .as-of {
+            color: var(--mut);
+            font-style: italic;
+        }
+        input[type="text"], input[type="search"], input[type="password"] {
+            padding: 7px 10px;
+            border: 1px solid var(--bd);
+            border-radius: var(--radius-sm);
+            background: var(--card);
+            color: var(--fg);
+            font: inherit;
+        }
+        #user-input { width: 130px; }
+        #api-token { width: 210px; }
+        button {
+            padding: 7px 14px;
+            border: 1px solid var(--ac);
+            border-radius: var(--radius-sm);
+            background: var(--card);
+            color: var(--ac-h);
+            font: inherit;
+            cursor: pointer;
+        }
+        button:hover:not(:disabled) { background: var(--ac2); }
+        button:disabled { opacity: 0.5; cursor: default; }
+        button.primary { background: var(--ac); color: var(--on-ac); border-color: var(--ac); }
+        button.primary:hover:not(:disabled) { background: var(--ac-h); border-color: var(--ac-h); }
+        label.chk {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            color: var(--mut);
+        }
+        select {
+            padding: 6px 8px;
+            border: 1px solid var(--bd);
+            border-radius: var(--radius-sm);
+            background: var(--card);
+            color: var(--fg);
+            font: inherit;
+        }
+        .error-banner {
+            display: none;
+            background-color: var(--err2);
+            border: 1px solid var(--err);
+            color: var(--err);
+            padding: 12px 15px;
+            border-radius: var(--radius);
+            margin-bottom: 20px;
+            font-size: 0.95em;
+        }
+        .error-banner.show {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 15px;
+            flex-wrap: wrap;
+        }
+        .loading { color: var(--mut); padding: 20px 0; }
+        .section {
+            background-color: var(--card);
+            padding: 15px;
+            border-radius: var(--radius);
+            margin-bottom: 20px;
+            box-shadow: var(--sh);
+        }
+        .section-title {
+            margin-top: 0;
+            color: var(--fg);
+            border-bottom: 1px solid var(--bd);
+            padding-bottom: 10px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+        .section-note {
+            font-weight: normal;
+            font-size: 0.85em;
+            color: var(--mut);
+        }
+        .kpi-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+            gap: 12px;
+            margin-bottom: 20px;
+        }
+        .kpi-card {
+            background: var(--card);
+            border: 1px solid var(--bd);
+            border-radius: var(--radius);
+            padding: 14px;
+            box-shadow: var(--sh);
+        }
+        .kpi-value { font-size: 1.6em; font-weight: 700; color: var(--fg); }
+        .kpi-label { font-size: 0.85em; color: var(--mut); }
+        .progress-track {
+            height: 8px;
+            background: var(--soft);
+            border-radius: var(--radius-sm);
+            overflow: hidden;
+            margin-bottom: 8px;
+        }
+        .progress-fill {
+            height: 100%;
+            width: 0%;
+            background: var(--ac);
+            transition: width 0.2s;
+        }
+        #progress-text {
+            font-size: 0.88em;
+            color: var(--mut);
+            font-family: var(--mono);
+        }
+        .controls {
+            display: flex;
+            gap: 16px;
+            flex-wrap: wrap;
+            align-items: center;
+            margin-bottom: 12px;
+        }
+        .controls .sort-options { display: flex; align-items: center; gap: 8px; }
+        .table-wrap { overflow-x: auto; }
+        table { width: 100%; border-collapse: collapse; font-size: 0.92em; }
+        th, td {
+            text-align: left;
+            padding: 8px 10px;
+            border-bottom: 1px solid var(--bd);
+            white-space: nowrap;
+        }
+        th {
+            background: var(--card);
+            cursor: pointer;
+            user-select: none;
+            color: var(--mut);
+            font-size: 0.85em;
+            text-transform: uppercase;
+            letter-spacing: 0.03em;
+        }
+        th .arrow { color: var(--ac); }
+        td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+        tbody tr:hover { background: var(--ac2); }
+        td.name { white-space: normal; max-width: 420px; }
+        td.name a { color: var(--ac); text-decoration: none; }
+        td.name a:hover { text-decoration: underline; }
+        td img.thumb {
+            width: 48px;
+            height: 27px;
+            object-fit: cover;
+            border-radius: var(--radius-sm);
+            display: block;
+        }
+        .muted { color: var(--mut); }
+        .mono { font-family: var(--mono); font-size: 0.85em; }
+        .row-count { font-size: 0.85em; color: var(--mut); margin-top: 8px; }
+        footer {
+            margin-top: 30px;
+            font-size: 0.8em;
+            color: var(--mut);
+        }
+    </style>
+</head>
+<body>
+    <h1>Sketchfab model stats</h1>
+    <p class="subtitle">Live per-model views, likes and downloads for any Sketchfab user (default <code>mnhnl</code> — Musée national d'histoire naturelle Luxembourg), read from the Sketchfab Data API&nbsp;v3. Built to stay under the API's rate limit: the model list is paged 24 at a time (the API caps <code>count</code> at 24), download counts (only exposed on the per-model endpoint) are fetched at a capped request rate and cached per model for 24&nbsp;h, so repeat runs and interrupted runs resume instead of starting over.</p>
+    <p class="hint">Optional API token raises the rate limit — get yours at <a href="https://sketchfab.com/settings/password" target="_blank" rel="noopener">sketchfab.com/settings/password</a> (Settings → Password &amp; API). It is sent only to <code>api.sketchfab.com</code> and stored only in this browser.</p>
+
+    <div class="header-controls">
+        <div class="header-controls-left">
+            <label for="user-input">User</label>
+            <input type="text" id="user-input" value="mnhnl" spellcheck="false" aria-label="Sketchfab username">
+            <label for="api-token">API token</label>
+            <input type="password" id="api-token" placeholder="optional" autocomplete="off" aria-label="Sketchfab API token (optional)">
+            <button id="fetch-btn" class="primary">Fetch stats</button>
+            <button id="cancel-btn" disabled>Cancel</button>
+            <button id="export-btn" disabled>Export CSV</button>
+            <button id="clear-cache-btn" title="Delete all cached lists and detail counts stored in this browser (the API token is kept)">Clear cache</button>
+            <label class="chk"><input type="checkbox" id="with-downloads" checked> download counts (1 call per downloadable model)</label>
+            <label class="chk"><input type="checkbox" id="skip-nondl" checked> skip non-downloadable (their download count is 0)</label>
+            <label class="chk">speed
+                <select id="speed" aria-label="Request speed">
+                    <option value="gentle">gentle · 1 req/s</option>
+                    <option value="balanced" selected>balanced · 2 req/s</option>
+                    <option value="fast">fast · 4 req/s</option>
+                </select>
+            </label>
+        </div>
+        <span id="as-of" class="as-of"></span>
+    </div>
+
+    <div id="error-banner" class="error-banner">
+        <span id="error-message">Failed to load data from the Sketchfab API.</span>
+        <button id="retry-btn">Retry</button>
+    </div>
+
+    <div id="progress" class="section" style="display:none;">
+        <div class="progress-track"><div id="progress-fill" class="progress-fill"></div></div>
+        <div id="progress-text"></div>
+    </div>
+
+    <div id="main-loading" class="loading" style="display:none;">Loading…</div>
+
+    <div id="dashboard" style="display:none;">
+        <div class="kpi-grid">
+            <div class="kpi-card"><div class="kpi-value" id="kpi-models">0</div><div class="kpi-label">Models</div></div>
+            <div class="kpi-card"><div class="kpi-value" id="kpi-views">0</div><div class="kpi-label">Total views</div></div>
+            <div class="kpi-card"><div class="kpi-value" id="kpi-likes">0</div><div class="kpi-label">Total likes</div></div>
+            <div class="kpi-card"><div class="kpi-value" id="kpi-downloads">0</div><div class="kpi-label">Total downloads</div></div>
+        </div>
+
+        <div class="section">
+            <div class="section-title">
+                <h2 style="margin:0;">Models</h2>
+                <span class="section-note" id="table-note"></span>
+            </div>
+            <div class="controls">
+                <div class="sort-options">
+                    <span><strong>Search:</strong></span>
+                    <input type="search" id="search-input" placeholder="Name or UID…" aria-label="Filter models">
+                </div>
+            </div>
+            <div class="table-wrap">
+                <table id="models-table">
+                    <thead>
+                        <tr>
+                            <th></th>
+                            <th data-key="name">Name</th>
+                            <th data-key="viewCount" class="num">Views</th>
+                            <th data-key="likeCount" class="num">Likes</th>
+                            <th data-key="downloadCount" class="num">Downloads</th>
+                            <th data-key="publishedAt">Published</th>
+                            <th data-key="uid">UID</th>
+                        </tr>
+                    </thead>
+                    <tbody id="models-tbody"></tbody>
+                </table>
+            </div>
+            <div class="row-count" id="row-count"></div>
+        </div>
+
+        <footer>
+            Data source: Sketchfab Data API v3 (<code>api.sketchfab.com/v3</code>). Anonymous access is rate-limited (HTTP 429), so all requests go through a governor that caps the send rate and pauses when the API's own rate-limit headers (<code>x-ratelimit-*</code> / <code>retry-after</code>) say so — an optional API token raises the ceiling.
+            The model list is paged 24 at a time (the API silently caps <code>count</code> at 24) in several sort orders whose results are merged, because the cursor can skip entries at page boundaries; the profile's own <code>modelCount</code> is shown when it is higher — private models are not exposed by the public list endpoint.
+            Download counts exist only on the per-model endpoint and are cached per model in this browser for 24&nbsp;h (the list itself for 15&nbsp;min); cancelled or rate-limited runs resume from the cache next time.
+            The CSV export uses the same columns as the original Python script: <code>uid,name,viewCount,likeCount,downloadCount,url</code>.
+        </footer>
+    </div>
+
+    <script>
+    (function () {
+        'use strict';
+
+        /* ---------- configuration ---------- */
+        var API_BASE = 'https://api.sketchfab.com/v3';
+        var PAGE_SIZE = 24;                        // list page size — the API silently caps `count` at 24
+        var LIST_SORTS = [null, 'createdAt', '-viewCount']; // the next-cursor is opaque and can skip entries at page boundaries; different sort orders skip different entries, the merged union recovers them
+        var MAX_ATTEMPTS = 8;                      // retries per request on HTTP 429
+        var LIST_CACHE_TTL_MS = 15 * 60 * 1000;     // model-list cache
+        var DETAIL_TTL_MS = 24 * 60 * 60 * 1000;   // per-model detail cache (download counts move slowly)
+        var CACHE_PREFIX = 'sketchfab_stats_v2_';
+        var TOKEN_KEY = CACHE_PREFIX + 'token';
+        var SPEEDS = {
+            gentle:   { concurrency: 1, minIntervalMs: 1000 },
+            balanced: { concurrency: 2, minIntervalMs: 500 },
+            fast:     { concurrency: 4, minIntervalMs: 250 }
+        };
+        var DEFAULT_SPEED = 'balanced';
+
+        /* ---------- helpers ---------- */
+        function sleep(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); }
+        function toNum(v) { var n = Number(v); return isFinite(n) ? n : 0; }
+        function h(res, name) { try { return res.headers.get(name); } catch (e) { return null; } }
+
+        /* ---------- rate-limit governor ----------
+           Every request goes through acquire(): a global minimum interval
+           between request starts, plus a "paused until" timestamp learned
+           from the API's own rate-limit headers on 200 and 429 responses
+           (x-ratelimit-remaining/-reset, ratelimit-*, retry-after). Workers
+           may run in parallel, but never send faster than the governor allows. */
+        var governor = {
+            minIntervalMs: 500,
+            lastStart: 0,
+            pausedUntil: 0,
+            headerPauses: 0,
+            async acquire(isCancelled) {
+                for (;;) {
+                    if (isCancelled && isCancelled()) throw new Error('cancelled');
+                    var now = Date.now();
+                    var wait = Math.max(this.lastStart + this.minIntervalMs, this.pausedUntil) - now;
+                    if (wait <= 0) { this.lastStart = now; return; }
+                    await sleep(wait);
+                }
+            },
+            observe(res) {
+                var remaining = h(res, 'x-ratelimit-remaining') || h(res, 'ratelimit-remaining') || h(res, 'remaining');
+                var reset = h(res, 'x-ratelimit-reset') || h(res, 'ratelimit-reset') || h(res, 'reset');
+                if (remaining == null || reset == null) return;
+                var rem = parseInt(remaining, 10), rst = parseInt(reset, 10);
+                if (!isFinite(rem) || !isFinite(rst)) return;
+                var resetMs = rst > 1e12 ? rst : rst * 1000; /* epoch seconds vs ms */
+                if (rem <= 0 && resetMs > Date.now()) {
+                    this.pausedUntil = Math.max(this.pausedUntil, resetMs + 250);
+                    this.headerPauses++;
+                }
+            },
+            on429(res) {
+                var ra = h(res, 'retry-after') || h(res, 'x-ratelimit-retry-after');
+                var sec = parseInt(ra, 10);
+                if (!isFinite(sec) || sec < 0) sec = 10;
+                this.pausedUntil = Math.max(this.pausedUntil, Date.now() + Math.min(sec, 300) * 1000 + 250);
+            },
+            reset() { this.lastStart = 0; this.pausedUntil = 0; this.headerPauses = 0; }
+        };
+
+        /* One GET through the governor, with Authorization when a token is set,
+           and 429 retry that waits out the governor's pause before retrying. */
+        async function apiGetJson(url, opts) {
+            opts = opts || {};
+            var maxAttempts = opts.maxAttempts || MAX_ATTEMPTS;
+            var init = opts.token ? { headers: { Authorization: 'Token ' + opts.token } } : undefined;
+            for (var attempt = 0; ; attempt++) {
+                if (opts.isCancelled && opts.isCancelled()) throw new Error('cancelled');
+                await governor.acquire(opts.isCancelled);
+                if (opts.isCancelled && opts.isCancelled()) throw new Error('cancelled');
+                var res = await fetch(url, init);
+                if (res.status === 429) {
+                    governor.on429(res);
+                    if (attempt >= maxAttempts) throw new Error('HTTP 429 (rate limited), gave up for ' + url);
+                    if (opts.onRateLimit) opts.onRateLimit(Math.max(0, governor.pausedUntil - Date.now()), attempt, url);
+                    continue; /* acquire() waits out the pause before the next try */
+                }
+                governor.observe(res);
+                if (!res.ok) throw new Error('HTTP ' + res.status + ' for ' + url);
+                return res.json();
+            }
+        }
+
+        /* Phase 1: page through /v3/models?user=... following the `next` cursor.
+           List items already carry viewCount/likeCount. The cursor is opaque and
+           can skip entries at page boundaries, so the list is enumerated with
+           several sort orders and merged by uid. Returns { models, userUid, pages }. */
+        async function fetchAllModels(user, opts) {
+            opts = opts || {};
+            var seen = {};
+            var models = [];
+            var userUid = null;
+            var pages = 0;
+            var sorts = opts.sorts || LIST_SORTS;
+            for (var s = 0; s < sorts.length; s++) {
+                var url = API_BASE + '/models?user=' + encodeURIComponent(user) + '&count=' + PAGE_SIZE + (sorts[s] ? '&sort_by=' + encodeURIComponent(sorts[s]) : '');
+                var page = 0;
+                while (url) {
+                    if (opts.isCancelled && opts.isCancelled()) throw new Error('cancelled');
+                    var data = await apiGetJson(url, opts);
+                    page++; pages++;
+                    var results = (data && data.results) || [];
+                    for (var i = 0; i < results.length; i++) {
+                        var m = results[i];
+                        if (!m || !m.uid) continue;
+                        if (!seen[m.uid]) { seen[m.uid] = true; models.push(m); }
+                        if (!userUid && m.user && m.user.uid) userUid = m.user.uid;
+                    }
+                    if (opts.onPage) opts.onPage(sorts[s] || 'default', page, models.length);
+                    url = (data && data.next) || null;
+                }
+            }
+            return { models: models, userUid: userUid, pages: pages };
+        }
+
+        /* Public profile of a user uid — its modelCount is what the profile page
+           shows; it can exceed what the list endpoint exposes (private models). */
+        async function fetchUserProfile(uid, opts) {
+            opts = opts || {};
+            var data = await apiGetJson(API_BASE + '/users/' + encodeURIComponent(uid), opts);
+            return { modelCount: (data && typeof data.modelCount === 'number') ? data.modelCount : null };
+        }
+
+        /* Keep only the fields we use — full API items are ~4 KB each (thumbnails,
+           archives), which would blow localStorage's ~5 MB quota at ~1900 models. */
+        function pickThumb(m) {
+            if (!m) return null;
+            if (typeof m.thumbnail === 'string') return m.thumbnail;
+            var imgs = m.thumbnails && m.thumbnails.images;
+            return (imgs && imgs.length) ? (imgs[0].url || null) : null;
+        }
+        function slimModel(m) {
+            var o = {
+                uid: m.uid,
+                name: m.name != null ? m.name : '',
+                viewCount: toNum(m.viewCount),
+                likeCount: toNum(m.likeCount),
+                commentCount: toNum(m.commentCount),
+                publishedAt: m.publishedAt || null,
+                viewerUrl: m.viewerUrl || null,
+                thumbnail: pickThumb(m),
+                isDownloadable: m.isDownloadable === true
+            };
+            if (m.downloadCount != null) o.downloadCount = toNum(m.downloadCount);
+            return o;
+        }
+
+        /* Phase 2: fetch details only for models that need them (not cached, and
+           downloadable unless the caller chooses to skip those), with a bounded
+           pool of workers paced by the governor. Successful details are written
+           into the per-uid cache immediately so a cancelled run keeps its progress. */
+        async function fetchMissingDetails(listModels, cache, opts) {
+            opts = opts || {};
+            var concurrency = Math.max(1, Math.min(16, opts.concurrency || 2));
+            var detailTtl = opts.detailTtlMs || DETAIL_TTL_MS;
+            var details = {};
+            var toFetch = [];
+            var cached = 0, skipped = 0;
+            for (var i = 0; i < listModels.length; i++) {
+                var m = listModels[i];
+                if (opts.skipNonDownloadable && m.isDownloadable === false) { skipped++; continue; }
+                var c = cache.data[m.uid];
+                if (c && (Date.now() - (cache.savedAt[m.uid] || 0)) < detailTtl) { details[m.uid] = c; cached++; }
+                else toFetch.push(m.uid);
+            }
+            var index = 0, done = 0;
+            async function worker() {
+                while (index < toFetch.length) {
+                    if (opts.isCancelled && opts.isCancelled()) return;
+                    var uid = toFetch[index++];
+                    try {
+                        var data = await apiGetJson(API_BASE + '/models/' + encodeURIComponent(uid), opts);
+                        var slim = slimModel(data);
+                        details[uid] = slim;
+                        cache.data[uid] = slim;
+                        cache.savedAt[uid] = Date.now();
+                        if (opts.onOne) opts.onOne(uid, slim);
+                    } catch (e) {
+                        details[uid] = { uid: uid, __error: String((e && e.message) || e) };
+                    }
+                    done++;
+                    if (opts.onProgress) opts.onProgress(done, toFetch.length, uid);
+                }
+            }
+            var workers = [];
+            for (var w = 0; w < Math.min(concurrency, toFetch.length); w++) workers.push(worker());
+            await Promise.all(workers);
+            return { details: details, fetched: done, cached: cached, skipped: skipped };
+        }
+
+        /* Merge list rows with detail rows; detail values win when present. */
+        function mergeModels(listModels, details) {
+            return listModels.map(function (m) {
+                var d = details && details[m.uid];
+                var hasD = !!d;
+                var downloadCount = null;
+                if (hasD && d.downloadCount != null) downloadCount = toNum(d.downloadCount);
+                else if (m.downloadCount != null) downloadCount = toNum(m.downloadCount);
+                else if (m.isDownloadable === false) downloadCount = 0; /* verified: detail shows 0 */
+                return {
+                    uid: m.uid,
+                    name: (hasD && d.name != null ? d.name : m.name) || '',
+                    viewCount: toNum(hasD && d.viewCount != null ? d.viewCount : m.viewCount),
+                    likeCount: toNum(hasD && d.likeCount != null ? d.likeCount : m.likeCount),
+                    downloadCount: downloadCount,
+                    commentCount: toNum(hasD && d.commentCount != null ? d.commentCount : m.commentCount),
+                    publishedAt: m.publishedAt || (hasD ? d.publishedAt : null) || null,
+                    viewerUrl: m.viewerUrl || (hasD ? d.viewerUrl : null) || ('https://sketchfab.com/3d-models/' + m.uid),
+                    thumbnail: (hasD && pickThumb(d)) || pickThumb(m),
+                    isDownloadable: hasD && d.isDownloadable != null ? d.isDownloadable : m.isDownloadable,
+                    error: hasD && d.__error ? d.__error : null
+                };
+            });
+        }
+
+        /* ---------- CSV: same columns as the original Python script ---------- */
+        var CSV_FIELDS = ['uid', 'name', 'viewCount', 'likeCount', 'downloadCount', 'url'];
+        function csvCell(v) {
+            if (v == null) return '';
+            var s = String(v);
+            return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+        }
+        function buildCSV(models) {
+            var lines = [CSV_FIELDS.join(',')];
+            for (var i = 0; i < models.length; i++) {
+                var m = models[i];
+                lines.push([m.uid, m.name, m.viewCount, m.likeCount, m.downloadCount, m.viewerUrl].map(csvCell).join(','));
+            }
+            return lines.join('\n');
+        }
+        function csvFileName(user, date) {
+            var d = date || new Date();
+            return String(user).toUpperCase() + '_Sketchfab_Stats_' + d.toISOString().slice(0, 10) + '.csv';
+        }
+
+        /* ---------- browser-local caches ---------- */
+        function cacheLoadList(user) {
+            try {
+                var o = JSON.parse(localStorage.getItem(CACHE_PREFIX + 'list_' + user) || 'null');
+                return (o && Array.isArray(o.models)) ? o : null;
+            } catch (e) { return null; }
+        }
+        function cacheSaveList(user, models, userUid, modelCount) {
+            try {
+                localStorage.setItem(CACHE_PREFIX + 'list_' + user, JSON.stringify({ savedAt: Date.now(), userUid: userUid || null, modelCount: (modelCount != null ? modelCount : null), models: models.map(slimModel) }));
+            } catch (e) {}
+        }
+        function cacheLoadDetails(user) {
+            try {
+                var o = JSON.parse(localStorage.getItem(CACHE_PREFIX + 'details_' + user) || 'null');
+                if (o && o.data && typeof o.data === 'object') return o;
+            } catch (e) {}
+            return { savedAt: {}, data: {} };
+        }
+        function cacheSaveDetails(user, cache) {
+            try { localStorage.setItem(CACHE_PREFIX + 'details_' + user, JSON.stringify(cache)); } catch (e) {}
+        }
+        function tokenLoad() { try { return localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; } }
+        function tokenSave(t) { try { localStorage.setItem(TOKEN_KEY, t); } catch (e) {} }
+        /* Remove every cached list/detail entry (all users); the API token is a
+           setting, not a cache, so it is kept. */
+        function cacheClearAll() {
+            try {
+                var keys = [];
+                for (var i = 0; i < localStorage.length; i++) {
+                    var k = localStorage.key(i);
+                    if (k && k.indexOf(CACHE_PREFIX) === 0 && k !== TOKEN_KEY) keys.push(k);
+                }
+                keys.forEach(function (k) { localStorage.removeItem(k); });
+                return keys.length;
+            } catch (e) { return 0; }
+        }
+
+        /* Export the data layer (also used by tests). */
+        var api = {
+            fetchAllModels: fetchAllModels,
+            fetchUserProfile: fetchUserProfile,
+            fetchMissingDetails: fetchMissingDetails,
+            mergeModels: mergeModels,
+            buildCSV: buildCSV,
+            csvFileName: csvFileName,
+            apiGetJson: apiGetJson,
+            slimModel: slimModel,
+            cacheClearAll: cacheClearAll,
+            governor: governor,
+            SPEEDS: SPEEDS,
+            CSV_FIELDS: CSV_FIELDS
+        };
+        if (typeof globalThis !== 'undefined') globalThis.SketchfabStats = api;
+
+        /* ---------- page wiring (browser only) ---------- */
+        if (typeof document === 'undefined' || !document.getElementById) return;
+
+        var state = {
+            models: [],
+            user: 'mnhnl',
+            sortKey: 'viewCount',
+            sortDir: -1,
+            filter: '',
+            cancelled: false,
+            running: false,
+            fetchedAt: null,
+            runNote: ''
+        };
+
+        function $(id) { return document.getElementById(id); }
+
+        function setProgress(frac, text) {
+            $('progress').style.display = 'block';
+            if (frac != null) $('progress-fill').style.width = Math.round(Math.min(1, Math.max(0, frac)) * 100) + '%';
+            if (text != null) $('progress-text').textContent = text;
+        }
+        function hideProgress() { $('progress').style.display = 'none'; }
+
+        function showError(msg) {
+            $('error-message').textContent = msg;
+            $('error-banner').classList.add('show');
+        }
+        function hideError() { $('error-banner').classList.remove('show'); }
+
+        function setRunning(running) {
+            state.running = running;
+            $('fetch-btn').disabled = running;
+            $('cancel-btn').disabled = !running;
+            $('user-input').disabled = running;
+            $('api-token').disabled = running;
+        }
+
+        function onRateLimit(wait, attempt) {
+            setProgress(null, 'Rate limited by the API — pausing all requests for ' + Math.round(wait / 1000) + 's (attempt ' + (attempt + 1) + ')…');
+        }
+
+        async function run(force) {
+            var user = ($('user-input').value || '').trim();
+            if (!user) { showError('Enter a Sketchfab username first.'); return; }
+            state.user = user;
+            var token = ($('api-token').value || '').trim();
+            tokenSave(token);
+            var speed = SPEEDS[$('speed').value] || SPEEDS[DEFAULT_SPEED];
+            governor.reset();
+            governor.minIntervalMs = speed.minIntervalMs;
+            hideError();
+            setRunning(true);
+            $('export-btn').disabled = true;
+            $('dashboard').style.display = 'none';
+            var t0 = Date.now();
+
+            var baseOpts = {
+                token: token,
+                isCancelled: function () { return state.cancelled; },
+                onRateLimit: onRateLimit
+            };
+
+            try {
+                /* phase 1: model list (cheap: one call per 100 models), cached 15 min */
+                setProgress(0, 'Listing models of @' + user + '…');
+                var listModels = null, listNote = 'fresh', userUid = null, profileCount = null;
+                var lc = force ? null : cacheLoadList(user);
+                if (lc && (Date.now() - lc.savedAt) < LIST_CACHE_TTL_MS) {
+                    listModels = lc.models;
+                    listNote = 'cached';
+                    userUid = lc.userUid || null;
+                    profileCount = (lc.modelCount != null ? lc.modelCount : null);
+                }
+                if (!listModels) {
+                    try {
+                        var res1 = await fetchAllModels(user, Object.assign({}, baseOpts, {
+                            onPage: function (sort, page, count) {
+                                setProgress(null, 'Listing models of @' + user + ' (' + sort + ' order) — page ' + page + ', ' + count + ' unique found');
+                            }
+                        }));
+                        listModels = res1.models;
+                        userUid = res1.userUid;
+                        if (userUid) {
+                            try {
+                                profileCount = (await fetchUserProfile(userUid, baseOpts)).modelCount;
+                            } catch (e) { /* profile count is informational only */ }
+                        }
+                        cacheSaveList(user, listModels, userUid, profileCount);
+                    } catch (e) {
+                        if (lc) { listModels = lc.models; listNote = 'stale cache'; }
+                        else throw e;
+                    }
+                }
+                if (state.cancelled) throw new Error('cancelled');
+
+                /* phase 2: download counts — only if the list doesn't already carry them */
+                var withDownloads = $('with-downloads').checked;
+                var skipNonDl = $('skip-nondl').checked;
+                var listHasDownloads = listModels.length > 0 && listModels.some(function (m) { return m.downloadCount != null; });
+                var details = {}, dstats = { cached: 0, fetched: 0, skipped: 0 };
+
+                if (withDownloads && listModels.length && !listHasDownloads) {
+                    var cache = cacheLoadDetails(user);
+                    var need = listModels.filter(function (m) { return !(skipNonDl && m.isDownloadable === false); }).length;
+                    setProgress(0.02, 'Found ' + listModels.length + ' models (' + listNote + ' list). Preparing download counts: ' +
+                        (skipNonDl ? 'skipping non-downloadable ones; ' : '') + 'details cached per model for 24h…');
+                    var written = 0;
+                    var res = await fetchMissingDetails(listModels, cache, Object.assign({}, baseOpts, {
+                        concurrency: speed.concurrency,
+                        skipNonDownloadable: skipNonDl,
+                        onOne: function () {
+                            written++;
+                            if (written % 25 === 0) cacheSaveDetails(user, cache);
+                        },
+                        onProgress: function (done, total) {
+                            setProgress(0.02 + 0.98 * (total ? done / total : 1),
+                                'Download counts: ' + done + '/' + total + ' fetched (' + Math.round(100 * done / Math.max(1, total)) + '%)…');
+                        }
+                    }));
+                    cacheSaveDetails(user, cache);
+                    details = res.details;
+                    dstats = { cached: res.cached, fetched: res.fetched, skipped: res.skipped };
+                } else if (listHasDownloads) {
+                    setProgress(0.02, 'Found ' + listModels.length + ' models (' + listNote + ' list) — the API already returned download counts in the list, no extra calls needed.');
+                }
+                if (state.cancelled) throw new Error('cancelled');
+
+                var merged = mergeModels(listModels, details);
+                var dedup = {}, uniq = [];
+                for (var i = 0; i < merged.length; i++) {
+                    if (!dedup[merged[i].uid]) { dedup[merged[i].uid] = true; uniq.push(merged[i]); }
+                }
+                state.models = uniq;
+                state.fetchedAt = Date.now();
+                state.runNote = 'list: ' + listNote +
+                    (profileCount != null && listModels.length !== profileCount ? ' · profile modelCount: ' + profileCount + ' vs list: ' + listModels.length + (listModels.length < profileCount ? ' — private models are not publicly listed' : ' — a model added/removed while listing can shift the count by one') : (profileCount != null ? ' · profile modelCount: ' + profileCount : '')) +
+                    (withDownloads && !listHasDownloads ? ' · details: ' + dstats.cached + ' cached, ' + dstats.fetched + ' fetched, ' + dstats.skipped + ' skipped non-downloadable' : '') +
+                    (governor.headerPauses ? ' · ' + governor.headerPauses + ' header-driven pause(s)' : '');
+                finishRun(t0);
+            } catch (e) {
+                if (String((e && e.message) || e) === 'cancelled') {
+                    setProgress(null, 'Cancelled — progress so far is kept in the cache; run again to resume.');
+                } else {
+                    console.error(e);
+                    hideProgress();
+                    showError('Failed to load stats from the Sketchfab API (' + ((e && e.message) || e) + '). The anonymous API is rate-limited — add an API token, pick a gentler speed, or just retry: cached models are not fetched again.');
+                }
+            } finally {
+                setRunning(false);
+            }
+        }
+
+        function finishRun(t0) {
+            hideProgress();
+            renderAll();
+            var secs = ((Date.now() - t0) / 1000).toFixed(1);
+            var when = new Date(state.fetchedAt || Date.now());
+            $('as-of').textContent = 'fetched ' + when.toLocaleString() + ' in ' + secs + 's — @' + state.user + ' · ' + state.runNote;
+            $('export-btn').disabled = !state.models.length;
+        }
+
+        function renderAll() {
+            $('dashboard').style.display = state.models.length ? 'block' : 'none';
+            renderKPIs();
+            renderTable();
+        }
+
+        function renderKPIs() {
+            var v = 0, l = 0, d = 0, dKnown = 0;
+            for (var i = 0; i < state.models.length; i++) {
+                var m = state.models[i];
+                v += m.viewCount;
+                l += m.likeCount;
+                if (m.downloadCount != null) { d += m.downloadCount; dKnown++; }
+            }
+            $('kpi-models').textContent = state.models.length.toLocaleString();
+            $('kpi-views').textContent = v.toLocaleString();
+            $('kpi-likes').textContent = l.toLocaleString();
+            $('kpi-downloads').textContent = dKnown < state.models.length
+                ? d.toLocaleString() + ' (' + dKnown + '/' + state.models.length + ')'
+                : d.toLocaleString();
+        }
+
+        function addNumCell(tr, v) {
+            var td = document.createElement('td');
+            td.className = 'num';
+            td.textContent = (v || 0).toLocaleString();
+            tr.appendChild(td);
+        }
+
+        function renderTable() {
+            var tbody = $('models-tbody');
+            tbody.textContent = '';
+            var q = state.filter.toLowerCase();
+            var rows = state.models.filter(function (m) {
+                if (!q) return true;
+                return (m.name || '').toLowerCase().indexOf(q) >= 0 || (m.uid || '').toLowerCase().indexOf(q) >= 0;
+            });
+            var key = state.sortKey, dir = state.sortDir;
+            rows.sort(function (a, b) {
+                var va = a[key], vb = b[key];
+                if (va == null && vb == null) return 0;
+                if (va == null) return 1;   /* nulls last regardless of direction */
+                if (vb == null) return -1;
+                if (typeof va === 'string') return dir * va.localeCompare(vb);
+                return dir * (va - vb);
+            });
+
+            var frag = document.createDocumentFragment();
+            rows.forEach(function (m) {
+                var tr = document.createElement('tr');
+
+                var tdT = document.createElement('td');
+                if (m.thumbnail) {
+                    var img = document.createElement('img');
+                    img.className = 'thumb';
+                    img.src = m.thumbnail;
+                    img.loading = 'lazy';
+                    img.alt = '';
+                    tdT.appendChild(img);
+                }
+                tr.appendChild(tdT);
+
+                var tdN = document.createElement('td');
+                tdN.className = 'name';
+                var a = document.createElement('a');
+                a.href = m.viewerUrl;
+                a.target = '_blank';
+                a.rel = 'noopener';
+                a.textContent = m.name || '(untitled)';
+                tdN.appendChild(a);
+                tr.appendChild(tdN);
+
+                addNumCell(tr, m.viewCount);
+                addNumCell(tr, m.likeCount);
+
+                var tdD = document.createElement('td');
+                if (m.downloadCount != null) {
+                    tdD.className = 'num';
+                    tdD.textContent = m.downloadCount.toLocaleString();
+                } else {
+                    tdD.className = 'num muted';
+                    tdD.textContent = '—';
+                    if (m.error) tdD.title = m.error;
+                }
+                tr.appendChild(tdD);
+
+                var tdP = document.createElement('td');
+                tdP.textContent = m.publishedAt ? String(m.publishedAt).slice(0, 10) : '';
+                tr.appendChild(tdP);
+
+                var tdU = document.createElement('td');
+                tdU.className = 'muted mono';
+                tdU.textContent = m.uid;
+                tr.appendChild(tdU);
+
+                frag.appendChild(tr);
+            });
+            tbody.appendChild(frag);
+
+            $('row-count').textContent = rows.length.toLocaleString() + ' of ' + state.models.length.toLocaleString() + ' models shown';
+            var failed = state.models.filter(function (m) { return m.error; }).length;
+            $('table-note').textContent = failed
+                ? failed + ' detail call(s) failed — their downloads show as —'
+                : 'click a column header to sort';
+
+            document.querySelectorAll('#models-table th[data-key]').forEach(function (th) {
+                var k = th.getAttribute('data-key');
+                var arrow = th.querySelector('.arrow');
+                if (!arrow) {
+                    arrow = document.createElement('span');
+                    arrow.className = 'arrow';
+                    th.appendChild(arrow);
+                }
+                arrow.textContent = k === state.sortKey ? (state.sortDir > 0 ? ' ▲' : ' ▼') : '';
+            });
+        }
+
+        function exportCSV() {
+            if (!state.models.length) return;
+            var csv = buildCSV(state.models);
+            var blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' });
+            var url = URL.createObjectURL(blob);
+            var a = document.createElement('a');
+            a.href = url;
+            a.download = csvFileName(state.user);
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+        }
+
+        document.querySelectorAll('#models-table th[data-key]').forEach(function (th) {
+            th.addEventListener('click', function () {
+                var k = th.getAttribute('data-key');
+                if (state.sortKey === k) {
+                    state.sortDir = -state.sortDir;
+                } else {
+                    state.sortKey = k;
+                    state.sortDir = (k === 'name' || k === 'uid' || k === 'publishedAt') ? 1 : -1;
+                }
+                renderTable();
+            });
+        });
+        $('search-input').addEventListener('input', function (e) {
+            state.filter = e.target.value.trim();
+            renderTable();
+        });
+        $('fetch-btn').addEventListener('click', function () { run(true); });
+        $('retry-btn').addEventListener('click', function () { run(true); });
+        $('cancel-btn').addEventListener('click', function () { state.cancelled = true; });
+        $('export-btn').addEventListener('click', exportCSV);
+        $('clear-cache-btn').addEventListener('click', function () {
+            var n = cacheClearAll();
+            state.models = [];
+            state.fetchedAt = null;
+            state.runNote = '';
+            $('dashboard').style.display = 'none';
+            $('export-btn').disabled = true;
+            $('as-of').textContent = '';
+            hideProgress();
+            hideError();
+            $('main-loading').style.display = 'block';
+            $('main-loading').textContent = 'Cleared ' + n + ' cached entr' + (n === 1 ? 'y' : 'ies') + ' — press "Fetch stats" to reload @' + ($('user-input').value.trim() || 'mnhnl') + '.';
+        });
+        $('user-input').addEventListener('keydown', function (e) { if (e.key === 'Enter') run(true); });
+        $('api-token').value = tokenLoad();
+
+        /* No automatic fetching on page open (the page is public — every open
+           would otherwise cost Sketchfab API quota). If fresh caches exist they
+           are rendered without any network request; otherwise the page stays
+           idle until "Fetch stats" is clicked. */
+        (function init() {
+            function idle(msg) {
+                $('main-loading').style.display = 'block';
+                $('main-loading').textContent = msg;
+            }
+            var user = ($('user-input').value || '').trim();
+            if (!user) { idle('Enter a Sketchfab username, then press "Fetch stats" — nothing is fetched automatically.'); return; }
+            state.user = user;
+            var lc = cacheLoadList(user);
+            if (!lc || (Date.now() - lc.savedAt) >= LIST_CACHE_TTL_MS) {
+                idle('Press "Fetch stats" to load @' + user + ' — nothing is fetched automatically.');
+                return;
+            }
+            var listModels = lc.models;
+            var cache = cacheLoadDetails(user);
+            var details = {}, cached = 0;
+            for (var i = 0; i < listModels.length; i++) {
+                var m = listModels[i];
+                var c = cache.data[m.uid];
+                if (c && (Date.now() - (cache.savedAt[m.uid] || 0)) < DETAIL_TTL_MS) { details[m.uid] = c; cached++; }
+            }
+            var merged = mergeModels(listModels, details);
+            var dedup = {}, uniq = [];
+            for (var j = 0; j < merged.length; j++) {
+                if (!dedup[merged[j].uid]) { dedup[merged[j].uid] = true; uniq.push(merged[j]); }
+            }
+            state.models = uniq;
+            state.fetchedAt = lc.savedAt;
+            state.runNote = 'list: cached' + (lc.modelCount != null ? ' · profile modelCount: ' + lc.modelCount : '') + ' · details: ' + cached + ' cached — no requests made on page open';
+            $('main-loading').style.display = 'none';
+            renderAll();
+            $('as-of').textContent = 'cached ' + new Date(state.fetchedAt).toLocaleString() + ' — @' + state.user + ' · ' + state.runNote + ' · press "Fetch stats" to refresh';
+            $('export-btn').disabled = !state.models.length;
+        })();
+    })();
+    </script>
+</body>
+</html>

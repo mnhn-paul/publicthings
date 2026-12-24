@@ -45,6 +45,9 @@
     ]},
     { folder: 'geoportail', tools: [
       { path: 'geoportail/luxgeorefer.html', label: 'LuxGeoRefer', desc: 'LuxGeoRefer: geoportail full-text place search plotted on the basemap — results are listed and all drawn at once, with coordinates in WGS84, Gauss-Lux (full numbers) or Web Mercator.' }
+    ]},
+    { folder: 'sketchfab', tools: [
+      { path: 'sketchfab/mnhnl-stats.html', label: 'Model stats', desc: 'Live per-model views, likes and downloads for a Sketchfab user (default mnhnl) via the Sketchfab Data API v3 — sortable table and CSV export.' }
     ]}
   ];
   var PAGES = [{ path: 'index.html', label: 'Overview', desc: 'Tools and pages published in this repository via GitHub Pages.' }]
@@ -59,7 +62,8 @@
     'goobi/cungs-goobi-mets-viewer.html': ['main>header.hdr'],
     'goobi/cungs-goobi-image-viewer.html': ['main>header.hdr'],
     'goobi/digiento-viewer.html': ['body>header h1'],
-    'geoportail/luxgeorefer.html': ['main>header.hdr']
+    'geoportail/luxgeorefer.html': ['main>header.hdr'],
+    'sketchfab/mnhnl-stats.html': ['body>h1', 'body>.subtitle']
   };
 
   var CARET = '<svg class="pt-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
